@@ -80,10 +80,13 @@ test('scrypt password hashing, HMAC session tokens, and path confinement enforce
   assert.throws(() => resolveConfinedPath('/tmp/data', '../etc/passwd'));
 });
 
-test('filterTechStackModules includes Docker, Kubernetes, and Git', () => {
+test('filterTechStackModules returns 5 compact summaries covering all core categories', () => {
+  assert.equal(TECH_STACK_MODULES.length, 5);
   assert.deepEqual(
     filterTechStackModules('All').map((m) => m.id),
-    TECH_STACK_MODULES.map((m) => m.id)
+    ['Docker', 'Kubernetes', 'Git', 'Infrastructure', 'Python & SQL']
   );
   assert.equal(filterTechStackModules('Docker').length, 1);
+  assert.equal(filterTechStackModules('Infrastructure').length, 1);
+  assert.equal(filterTechStackModules('Python & SQL').length, 1);
 });

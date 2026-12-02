@@ -26,7 +26,7 @@ export interface CvProfileState {
 export const PORTFOLIO_PROFILE: CvProfileState = {
   fullName: 'Peewpew',
   headline: 'Junior DevOps & Cloud Infrastructure Engineer',
-  location: 'Europe · Remote / Hybrid',
+  location: 'Sweden · Remote / Hybrid',
   availability: 'Open to Junior DevOps & Linux Roles',
   introBio:
     'I am an IT and DevOps student focused on Linux server administration, containerization, and reproducible deployments. Through my coursework and self-hosted lab projects, I build reliable web applications backed by Docker, Kubernetes, and clean Git workflows.',

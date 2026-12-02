@@ -25,7 +25,7 @@ export function TopBar({ brandName, activePage, linkedinUrl, onNavigate }: TopBa
   };
 
   return (
-    <header className="sticky top-0 z-40 bg-zinc-50/95 backdrop-blur-sm border-b border-zinc-200">
+    <header className="sticky top-0 z-40 bg-zinc-50/95 dark:bg-zinc-950/95 backdrop-blur-sm border-b border-zinc-200 dark:border-zinc-800">
       <div className="max-w-[1200px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
         {/* Zone 1: Single-line Brand Wordmark */}
         <a
@@ -34,7 +34,7 @@ export function TopBar({ brandName, activePage, linkedinUrl, onNavigate }: TopBa
             event.preventDefault();
             handleSelectPage('home');
           }}
-          className="font-display text-lg font-bold tracking-tight text-zinc-950 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 rounded-sm"
+          className="font-display text-lg font-bold tracking-tight text-zinc-950 dark:text-zinc-50 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 rounded-sm"
         >
           {brandName}
         </a>
@@ -57,8 +57,8 @@ export function TopBar({ brandName, activePage, linkedinUrl, onNavigate }: TopBa
                 }}
                 className={`transition-colors whitespace-nowrap shrink-0 underline-offset-8 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-blue-600 rounded-sm ${
                   isActive
-                    ? 'text-zinc-950 font-semibold underline decoration-blue-600 decoration-2'
-                    : 'text-zinc-600 hover:text-zinc-950 hover:underline decoration-zinc-400'
+                    ? 'text-zinc-950 dark:text-zinc-50 font-semibold underline decoration-blue-600 dark:decoration-blue-400 decoration-2'
+                    : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100 hover:underline decoration-zinc-400 dark:decoration-zinc-600'
                 }`}
               >
                 {item.label}
@@ -84,7 +84,7 @@ export function TopBar({ brandName, activePage, linkedinUrl, onNavigate }: TopBa
             onClick={() => setMobileOpen((prev) => !prev)}
             aria-expanded={mobileOpen}
             aria-label={mobileOpen ? 'Close navigation menu' : 'Open navigation menu'}
-            className="md:hidden inline-flex items-center justify-center w-10 h-10 rounded-lg border border-zinc-200 bg-white text-zinc-800 hover:bg-zinc-100 transition-colors"
+            className="md:hidden inline-flex items-center justify-center w-10 h-10 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-zinc-800 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
           >
             {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
           </button>
@@ -94,7 +94,7 @@ export function TopBar({ brandName, activePage, linkedinUrl, onNavigate }: TopBa
       {mobileOpen && (
         <nav
           aria-label="Mobile navigation"
-          className="md:hidden border-t border-zinc-200 bg-white px-4 py-3 flex flex-col gap-1"
+          className="md:hidden border-t border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-4 py-3 flex flex-col gap-1"
         >
           {NAV_ITEMS.map((item) => {
             const isActive = activePage === item.id;
@@ -109,8 +109,8 @@ export function TopBar({ brandName, activePage, linkedinUrl, onNavigate }: TopBa
                 }}
                 className={`px-3 py-2.5 text-sm font-medium rounded-lg ${
                   isActive
-                    ? 'bg-zinc-100 text-zinc-950 font-semibold'
-                    : 'text-zinc-700 hover:text-zinc-950 hover:bg-zinc-50'
+                    ? 'bg-zinc-100 dark:bg-zinc-800 text-zinc-950 dark:text-zinc-50 font-semibold'
+                    : 'text-zinc-700 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-zinc-50 hover:bg-zinc-50 dark:hover:bg-zinc-800/60'
                 }`}
               >
                 {item.label}

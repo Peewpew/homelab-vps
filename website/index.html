@@ -4,18 +4,28 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Peewpew — DevOps Portfolio & CV</title>
-    <meta name="description" content="Employer-facing DevOps portfolio featuring CV download, LinkedIn, curated GitHub repositories, and Docker, Kubernetes, and Git learning examples." />
+    <meta name="description" content="Employer-facing DevOps portfolio featuring CV download, LinkedIn, curated GitHub repositories, and infrastructure learning examples." />
     <meta property="og:title" content="Peewpew — DevOps Portfolio & CV" />
-    <meta property="og:description" content="Employer-facing DevOps portfolio featuring CV download, LinkedIn, curated GitHub repositories, and Docker, Kubernetes, and Git learning examples." />
+    <meta property="og:description" content="Employer-facing DevOps portfolio featuring CV download, LinkedIn, curated GitHub repositories, and infrastructure learning examples." />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
+    <script>
+      try {
+        var savedTheme = localStorage.getItem('portfolio-theme');
+        if (
+          savedTheme === 'dark' ||
+          (!savedTheme && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches)
+        ) {
+          document.documentElement.classList.add('dark');
+        }
+      } catch (e) {}
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   </head>
-  <body class="bg-zinc-50 text-zinc-950 antialiased selection:bg-blue-600 selection:text-white">
+  <body class="bg-zinc-50 dark:bg-zinc-950 text-zinc-950 dark:text-zinc-100 antialiased selection:bg-blue-600 selection:text-white">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
-

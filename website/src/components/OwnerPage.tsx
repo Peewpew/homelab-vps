@@ -430,22 +430,25 @@ export function OwnerPage({
     }
   };
 
+  const inputClassName =
+    'w-full px-3.5 py-2 text-sm text-zinc-950 dark:text-zinc-100 bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg focus:outline-none focus:border-blue-600 dark:focus:border-blue-500 focus:bg-white dark:focus:bg-zinc-900';
+
   if (!authToken) {
     return (
-      <section className="py-16 bg-zinc-50 min-h-[calc(100vh-8rem)]">
+      <section className="py-16 bg-zinc-50 dark:bg-zinc-950 min-h-[calc(100vh-8rem)]">
         <div className="max-w-md mx-auto px-4 sm:px-6 space-y-6">
           <button
             type="button"
             onClick={() => onNavigate('home')}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-600 hover:text-zinc-950"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>Back to Portfolio</span>
           </button>
 
-          <div className="bg-white border border-zinc-200 rounded-2xl p-6 sm:p-8 space-y-6">
+          <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-6 sm:p-8 space-y-6">
             <div className="space-y-2">
-              <div className="inline-flex items-center gap-2 text-xs font-medium text-blue-600">
+              <div className="inline-flex items-center gap-2 text-xs font-medium text-blue-600 dark:text-blue-400">
                 {setupRequired ? (
                   <KeyRound className="w-4 h-4" />
                 ) : (
@@ -453,10 +456,10 @@ export function OwnerPage({
                 )}
                 <span>{setupRequired ? 'Initial Owner Setup' : 'Owner Sign In'}</span>
               </div>
-              <h1 className="font-display text-2xl font-bold tracking-tight text-zinc-950">
+              <h1 className="font-display text-2xl font-bold tracking-tight text-zinc-950 dark:text-zinc-50">
                 {setupRequired ? 'Claim Owner Access' : 'Sign in to manage CV'}
               </h1>
-              <p className="text-sm text-zinc-600 leading-relaxed">
+              <p className="text-sm text-zinc-600 dark:text-zinc-300 leading-relaxed">
                 {setupRequired
                   ? 'Set your private owner password once to protect PDF uploads, LinkedIn updates, and repository links. Visitors remain read-only.'
                   : 'Enter your owner password to upload a new CV PDF or update your intro, LinkedIn URL, and GitHub repositories.'}
@@ -467,7 +470,7 @@ export function OwnerPage({
               <div className="space-y-1.5">
                 <label
                   htmlFor="owner-password"
-                  className="block text-xs font-semibold text-zinc-900"
+                  className="block text-xs font-semibold text-zinc-900 dark:text-zinc-100"
                 >
                   {setupRequired ? 'New Owner Password (min. 8 characters)' : 'Owner Password'}
                 </label>
@@ -477,7 +480,7 @@ export function OwnerPage({
                   autoComplete={setupRequired ? 'new-password' : 'current-password'}
                   value={passwordInput}
                   onChange={(e) => setPasswordInput(e.target.value)}
-                  className="w-full px-3.5 py-2.5 text-sm text-zinc-950 bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 focus:bg-white"
+                  className={inputClassName}
                   placeholder="Enter password"
                 />
               </div>
@@ -486,7 +489,7 @@ export function OwnerPage({
                 <div className="space-y-1.5">
                   <label
                     htmlFor="owner-password-confirm"
-                    className="block text-xs font-semibold text-zinc-900"
+                    className="block text-xs font-semibold text-zinc-900 dark:text-zinc-100"
                   >
                     Confirm Password
                   </label>
@@ -496,14 +499,14 @@ export function OwnerPage({
                     autoComplete="new-password"
                     value={confirmPasswordInput}
                     onChange={(e) => setConfirmPasswordInput(e.target.value)}
-                    className="w-full px-3.5 py-2.5 text-sm text-zinc-950 bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 focus:bg-white"
+                    className={inputClassName}
                     placeholder="Repeat password"
                   />
                 </div>
               )}
 
               {authError && (
-                <p className="text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                <p className="text-xs font-medium text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded-lg px-3 py-2">
                   {authError}
                 </p>
               )}
@@ -511,7 +514,7 @@ export function OwnerPage({
               <button
                 type="submit"
                 disabled={authLoading}
-                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-zinc-950 hover:bg-zinc-800 disabled:opacity-60 rounded-lg transition-colors"
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white dark:text-zinc-950 bg-zinc-950 dark:bg-zinc-100 hover:bg-zinc-800 dark:hover:bg-white disabled:opacity-60 rounded-lg transition-colors"
               >
                 <Lock className="w-4 h-4" />
                 <span>
@@ -530,15 +533,15 @@ export function OwnerPage({
   }
 
   return (
-    <section className="py-12 lg:py-16 bg-zinc-50 min-h-[calc(100vh-8rem)]">
+    <section className="py-12 lg:py-16 bg-zinc-50 dark:bg-zinc-950 min-h-[calc(100vh-8rem)]">
       <div className="max-w-[1000px] mx-auto px-4 sm:px-6 space-y-8">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-zinc-200">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-zinc-200 dark:border-zinc-800">
           <div className="space-y-1">
-            <p className="text-xs font-medium text-blue-600">Owner Console</p>
-            <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-zinc-950">
+            <p className="text-xs font-medium text-blue-600 dark:text-blue-400">Owner Console</p>
+            <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-zinc-950 dark:text-zinc-50">
               Manage CV &amp; Portfolio Content
             </h1>
-            <p className="text-sm text-zinc-600">
+            <p className="text-sm text-zinc-600 dark:text-zinc-300">
               Changes saved here update what employers see across Home and CV.
             </p>
           </div>
@@ -547,7 +550,7 @@ export function OwnerPage({
             <button
               type="button"
               onClick={() => onNavigate('cv')}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-zinc-800 bg-white hover:bg-zinc-100 border border-zinc-200 rounded-lg transition-colors"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-zinc-800 dark:text-zinc-200 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 border border-zinc-200 dark:border-zinc-800 rounded-lg transition-colors"
             >
               <FileText className="w-3.5 h-3.5" />
               <span>View Public CV</span>
@@ -555,7 +558,7 @@ export function OwnerPage({
             <button
               type="button"
               onClick={onSignOut}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-zinc-700 hover:text-zinc-950 bg-white hover:bg-zinc-100 border border-zinc-200 rounded-lg transition-colors"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 border border-zinc-200 dark:border-zinc-800 rounded-lg transition-colors"
             >
               <LogOut className="w-3.5 h-3.5" />
               <span>Sign Out</span>
@@ -564,14 +567,16 @@ export function OwnerPage({
         </div>
 
         {/* 1. CV PDF Upload Card */}
-        <div className="bg-white border border-zinc-200 rounded-2xl p-6 space-y-4">
+        <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-6 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="space-y-1">
               <div className="flex items-center gap-2">
-                <FileText className="w-4 h-4 text-blue-600" />
-                <h2 className="text-base font-semibold text-zinc-950">CV PDF Document</h2>
+                <FileText className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                <h2 className="text-base font-semibold text-zinc-950 dark:text-zinc-50">
+                  CV PDF Document
+                </h2>
               </div>
-              <p className="text-xs text-zinc-600">
+              <p className="text-xs text-zinc-600 dark:text-zinc-400">
                 Upload a PDF up to {formatFileSize(MAX_CV_PDF_BYTES)}. Stored securely on the
                 server and served at <span className="font-mono">/api/cv.pdf</span>.
               </p>
@@ -601,7 +606,7 @@ export function OwnerPage({
                   type="button"
                   disabled={uploadingPdf}
                   onClick={handleDeletePdf}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg transition-colors"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 hover:bg-red-100 dark:hover:bg-red-950/70 border border-red-200 dark:border-red-900 rounded-lg transition-colors"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   <span>Remove</span>
@@ -611,13 +616,13 @@ export function OwnerPage({
           </div>
 
           {pdfMeta ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 bg-zinc-50 border border-zinc-200 rounded-xl text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-xl text-xs">
               <div className="flex items-center gap-2.5 min-w-0">
-                <FileText className="w-4 h-4 text-blue-600 shrink-0" />
-                <span className="font-mono font-semibold text-zinc-950 truncate">
+                <FileText className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                <span className="font-mono font-semibold text-zinc-950 dark:text-zinc-100 truncate">
                   {pdfMeta.fileName}
                 </span>
-                <span className="text-zinc-500 font-mono tabular-nums">
+                <span className="text-zinc-500 dark:text-zinc-400 font-mono tabular-nums">
                   ({formatFileSize(pdfMeta.sizeBytes)})
                 </span>
               </div>
@@ -625,14 +630,14 @@ export function OwnerPage({
                 href="/api/cv.pdf"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 font-medium text-blue-600 hover:underline shrink-0"
+                className="inline-flex items-center gap-1 font-medium text-blue-600 dark:text-blue-400 hover:underline shrink-0"
               >
                 <span>Open PDF</span>
                 <ExternalLink className="w-3 h-3" />
               </a>
             </div>
           ) : (
-            <p className="text-xs text-zinc-500">
+            <p className="text-xs text-zinc-500 dark:text-zinc-400">
               No PDF is published yet. Upload your CV PDF above to enable visitor preview and
               downloads.
             </p>
@@ -642,8 +647,8 @@ export function OwnerPage({
             <p
               className={`text-xs font-medium px-3 py-2 rounded-lg border ${
                 pdfStatus.type === 'success'
-                  ? 'text-emerald-800 bg-emerald-50 border-emerald-200'
-                  : 'text-red-700 bg-red-50 border-red-200'
+                  ? 'text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-900'
+                  : 'text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-900'
               }`}
             >
               {pdfStatus.message}
@@ -654,20 +659,23 @@ export function OwnerPage({
         {/* 2. Intro & LinkedIn Form */}
         <form
           onSubmit={handleSaveProfile}
-          className="bg-white border border-zinc-200 rounded-2xl p-6 space-y-5"
+          className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-6 space-y-5"
         >
           <div className="space-y-1">
-            <h2 className="text-base font-semibold text-zinc-950">
+            <h2 className="text-base font-semibold text-zinc-950 dark:text-zinc-50">
               Introduction &amp; LinkedIn Profile
             </h2>
-            <p className="text-xs text-zinc-600">
+            <p className="text-xs text-zinc-600 dark:text-zinc-400">
               Shown on your Home landing page, top navigation bar, and CV header.
             </p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-1.5">
-              <label htmlFor="owner-fullname" className="block text-xs font-semibold text-zinc-900">
+              <label
+                htmlFor="owner-fullname"
+                className="block text-xs font-semibold text-zinc-900 dark:text-zinc-100"
+              >
                 Display Name
               </label>
               <input
@@ -675,12 +683,15 @@ export function OwnerPage({
                 type="text"
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
-                className="w-full px-3.5 py-2 text-sm text-zinc-950 bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 focus:bg-white"
+                className={inputClassName}
               />
             </div>
 
             <div className="space-y-1.5">
-              <label htmlFor="owner-headline" className="block text-xs font-semibold text-zinc-900">
+              <label
+                htmlFor="owner-headline"
+                className="block text-xs font-semibold text-zinc-900 dark:text-zinc-100"
+              >
                 Role Headline
               </label>
               <input
@@ -688,12 +699,15 @@ export function OwnerPage({
                 type="text"
                 value={headline}
                 onChange={(e) => setHeadline(e.target.value)}
-                className="w-full px-3.5 py-2 text-sm text-zinc-950 bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 focus:bg-white"
+                className={inputClassName}
               />
             </div>
 
             <div className="space-y-1.5">
-              <label htmlFor="owner-location" className="block text-xs font-semibold text-zinc-900">
+              <label
+                htmlFor="owner-location"
+                className="block text-xs font-semibold text-zinc-900 dark:text-zinc-100"
+              >
                 Location
               </label>
               <input
@@ -701,14 +715,14 @@ export function OwnerPage({
                 type="text"
                 value={location}
                 onChange={(e) => setLocation(e.target.value)}
-                className="w-full px-3.5 py-2 text-sm text-zinc-950 bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 focus:bg-white"
+                className={inputClassName}
               />
             </div>
 
             <div className="space-y-1.5">
               <label
                 htmlFor="owner-availability"
-                className="block text-xs font-semibold text-zinc-900"
+                className="block text-xs font-semibold text-zinc-900 dark:text-zinc-100"
               >
                 Availability Note
               </label>
@@ -717,13 +731,16 @@ export function OwnerPage({
                 type="text"
                 value={availability}
                 onChange={(e) => setAvailability(e.target.value)}
-                className="w-full px-3.5 py-2 text-sm text-zinc-950 bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 focus:bg-white"
+                className={inputClassName}
               />
             </div>
           </div>
 
           <div className="space-y-1.5">
-            <label htmlFor="owner-linkedin" className="block text-xs font-semibold text-zinc-900">
+            <label
+              htmlFor="owner-linkedin"
+              className="block text-xs font-semibold text-zinc-900 dark:text-zinc-100"
+            >
               LinkedIn Profile URL
             </label>
             <input
@@ -732,12 +749,15 @@ export function OwnerPage({
               value={linkedinUrl}
               onChange={(e) => setLinkedinUrl(e.target.value)}
               placeholder="https://www.linkedin.com/in/your-handle"
-              className="w-full px-3.5 py-2 text-sm font-mono text-zinc-950 bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 focus:bg-white"
+              className={`${inputClassName} font-mono`}
             />
           </div>
 
           <div className="space-y-1.5">
-            <label htmlFor="owner-bio" className="block text-xs font-semibold text-zinc-900">
+            <label
+              htmlFor="owner-bio"
+              className="block text-xs font-semibold text-zinc-900 dark:text-zinc-100"
+            >
               Short Introduction
             </label>
             <textarea
@@ -745,7 +765,7 @@ export function OwnerPage({
               rows={4}
               value={introBio}
               onChange={(e) => setIntroBio(e.target.value)}
-              className="w-full px-3.5 py-2.5 text-sm text-zinc-950 bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 focus:bg-white"
+              className={inputClassName}
             />
           </div>
 
@@ -753,8 +773,8 @@ export function OwnerPage({
             <p
               className={`text-xs font-medium px-3 py-2 rounded-lg border flex items-center gap-2 ${
                 profileStatus.type === 'success'
-                  ? 'text-emerald-800 bg-emerald-50 border-emerald-200'
-                  : 'text-red-700 bg-red-50 border-red-200'
+                  ? 'text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-900'
+                  : 'text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-900'
               }`}
             >
               {profileStatus.type === 'success' && <Check className="w-3.5 h-3.5 shrink-0" />}
@@ -766,7 +786,7 @@ export function OwnerPage({
             <button
               type="submit"
               disabled={savingProfile}
-              className="inline-flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-medium text-white bg-zinc-950 hover:bg-zinc-800 disabled:opacity-60 rounded-lg transition-colors"
+              className="inline-flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-medium text-white dark:text-zinc-950 bg-zinc-950 dark:bg-zinc-100 hover:bg-zinc-800 dark:hover:bg-white disabled:opacity-60 rounded-lg transition-colors"
             >
               <Save className="w-4 h-4" />
               <span>{savingProfile ? 'Saving...' : 'Save Profile Details'}</span>
@@ -775,25 +795,25 @@ export function OwnerPage({
         </form>
 
         {/* 3. Featured GitHub Repositories */}
-        <div className="bg-white border border-zinc-200 rounded-2xl p-6 space-y-5">
+        <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-6 space-y-5">
           <div className="flex items-center justify-between gap-4">
             <div className="space-y-1">
               <div className="flex items-center gap-2">
-                <FolderGit2 className="w-4 h-4 text-zinc-700" />
-                <h2 className="text-base font-semibold text-zinc-950">
+                <FolderGit2 className="w-4 h-4 text-zinc-700 dark:text-zinc-300" />
+                <h2 className="text-base font-semibold text-zinc-950 dark:text-zinc-50">
                   Featured GitHub Repositories
                 </h2>
               </div>
-              <p className="text-xs text-zinc-600">
+              <p className="text-xs text-zinc-600 dark:text-zinc-400">
                 Choose the repositories shown on your Home and CV pages.
               </p>
             </div>
-            <span className="font-mono text-xs text-zinc-500 tabular-nums">
+            <span className="font-mono text-xs text-zinc-500 dark:text-zinc-400 tabular-nums">
               {profile.repos.length} / 12
             </span>
           </div>
 
-          <ul className="divide-y divide-zinc-200 border-t border-zinc-200">
+          <ul className="divide-y divide-zinc-200 dark:divide-zinc-800 border-t border-zinc-200 dark:border-zinc-800">
             {profile.repos.map((repo) => (
               <li
                 key={repo.id}
@@ -804,19 +824,19 @@ export function OwnerPage({
                     href={repo.url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-zinc-950 hover:text-blue-600 hover:underline break-all"
+                    className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-zinc-950 dark:text-zinc-100 hover:text-blue-600 dark:hover:text-blue-400 hover:underline break-all"
                   >
                     <span>{repo.label}</span>
-                    <ExternalLink className="w-3 h-3 shrink-0 text-zinc-400" />
+                    <ExternalLink className="w-3 h-3 shrink-0 text-zinc-400 dark:text-zinc-500" />
                   </a>
-                  <p className="text-xs text-zinc-600">{repo.description}</p>
+                  <p className="text-xs text-zinc-600 dark:text-zinc-400">{repo.description}</p>
                 </div>
 
                 <button
                   type="button"
                   disabled={savingRepo}
                   onClick={() => handleRemoveRepo(repo.id)}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50 border border-zinc-200 rounded-lg self-start sm:self-center shrink-0 transition-colors"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/40 border border-zinc-200 dark:border-zinc-700 rounded-lg self-start sm:self-center shrink-0 transition-colors"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   <span>Remove</span>
@@ -827,10 +847,13 @@ export function OwnerPage({
 
           <form
             onSubmit={handleAddRepo}
-            className="pt-4 border-t border-zinc-200 grid grid-cols-1 sm:grid-cols-12 gap-3 items-end"
+            className="pt-4 border-t border-zinc-200 dark:border-zinc-800 grid grid-cols-1 sm:grid-cols-12 gap-3 items-end"
           >
             <div className="sm:col-span-5 space-y-1.5">
-              <label htmlFor="owner-repo-url" className="block text-xs font-semibold text-zinc-900">
+              <label
+                htmlFor="owner-repo-url"
+                className="block text-xs font-semibold text-zinc-900 dark:text-zinc-100"
+              >
                 GitHub Repo (owner/repo or URL)
               </label>
               <input
@@ -839,12 +862,15 @@ export function OwnerPage({
                 value={newRepoInput}
                 onChange={(e) => setNewRepoInput(e.target.value)}
                 placeholder="Peewpew/k8s-lab"
-                className="w-full px-3 py-2 text-xs font-mono text-zinc-950 bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 focus:bg-white"
+                className="w-full px-3 py-2 text-xs font-mono text-zinc-950 dark:text-zinc-100 bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg focus:outline-none focus:border-blue-600 dark:focus:border-blue-500 focus:bg-white dark:focus:bg-zinc-900"
               />
             </div>
 
             <div className="sm:col-span-5 space-y-1.5">
-              <label htmlFor="owner-repo-desc" className="block text-xs font-semibold text-zinc-900">
+              <label
+                htmlFor="owner-repo-desc"
+                className="block text-xs font-semibold text-zinc-900 dark:text-zinc-100"
+              >
                 Short Summary
               </label>
               <input
@@ -853,7 +879,7 @@ export function OwnerPage({
                 value={newRepoDesc}
                 onChange={(e) => setNewRepoDesc(e.target.value)}
                 placeholder="Docker & Kubernetes coursework templates"
-                className="w-full px-3 py-2 text-xs text-zinc-950 bg-zinc-50 border border-zinc-200 rounded-lg focus:outline-none focus:border-blue-600 focus:bg-white"
+                className="w-full px-3 py-2 text-xs text-zinc-950 dark:text-zinc-100 bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-lg focus:outline-none focus:border-blue-600 dark:focus:border-blue-500 focus:bg-white dark:focus:bg-zinc-900"
               />
             </div>
 
@@ -873,8 +899,8 @@ export function OwnerPage({
             <p
               className={`text-xs font-medium px-3 py-2 rounded-lg border ${
                 repoStatus.type === 'success'
-                  ? 'text-emerald-800 bg-emerald-50 border-emerald-200'
-                  : 'text-red-700 bg-red-50 border-red-200'
+                  ? 'text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-900'
+                  : 'text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-900'
               }`}
             >
               {repoStatus.message}

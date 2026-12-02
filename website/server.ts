@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
@@ -35,7 +36,7 @@ interface StoredAdminRecord {
 }
 
 const PORT = Number(process.env.PORT) || 3000;
-const HOST = '0.0.0.0';
+const HOST = process.env.HOST?.trim();
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const PROFILE_FILE = resolveConfinedPath(DATA_DIR, 'profile.json');
 const ADMIN_FILE = resolveConfinedPath(DATA_DIR, 'admin.json');
@@ -506,10 +507,15 @@ async function startServer(): Promise<void> {
     res.status(404).json({ error: 'API route not found.' });
   });
 
+  const httpServer = http.createServer(app);
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer } = await import('vite');
     const vite = await createServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: process.env.DISABLE_HMR === 'true' ? false : { server: httpServer },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -522,9 +528,15 @@ async function startServer(): Promise<void> {
     });
   }
 
-  app.listen(PORT, HOST, () => {
-    console.log(`Portfolio server running on http://${HOST}:${PORT}`);
-  });
+  const onListening = () => {
+    console.log(`Portfolio server running on http://localhost:${PORT}`);
+  };
+
+  if (HOST) {
+    httpServer.listen(PORT, HOST, onListening);
+  } else {
+    httpServer.listen(PORT, onListening);
+  }
 }
 
 startServer().catch((err) => {
