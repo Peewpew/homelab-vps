@@ -1,4 +1,10 @@
-export type TechCategoryFilter = 'All' | 'Docker' | 'Kubernetes' | 'Git';
+export type TechCategoryFilter =
+  | 'All'
+  | 'Docker'
+  | 'Kubernetes'
+  | 'Git'
+  | 'Infrastructure'
+  | 'Python & SQL';
 
 export interface TechExample {
   id: string;
@@ -25,52 +31,52 @@ export const HERO_WORKSPACE_IMAGE = '/src/assets/images/infra_pipeline_deploy_17
 export const CV_MOCK_DATA = {
   education: [
     {
-      period: '2024 – Present',
-      program: 'Cloud Infrastructure & DevOps Engineering (Education Track)',
-      institution: 'Technical Academy · Placeholder Institution',
+      period: '2023 – 2025',
+      program: 'DevOps Engineer — Higher Vocational Education (Yrkeshögskolan)',
+      institution: 'YH Program · Sweden',
       highlights:
-        'Coursework in Linux system administration, containerization with Docker, Kubernetes orchestration, Git collaboration workflows, and automated CI/CD.',
+        'DevOps-metodik och verktyg 1–3 (Docker, Kubernetes, Ansible rolling updates), Infrastruktur, Agil utveckling inom DevOps, Python, Java, Databasteknik, and Testning.',
     },
     {
-      period: '2022 – 2024',
-      program: 'IT Systems & Networking Foundations',
-      institution: 'Vocational IT Program · Placeholder School',
+      period: '2025',
+      program: 'Workplace Internships (LIA 1 & LIA 2) & Final Thesis (VG)',
+      institution: 'Industry Placement & Examensarbete',
       highlights:
-        'TCP/IP networking, DNS, HTTP/TLS fundamentals, firewall configuration (UFW), and Bash shell scripting.',
+        'Applied containerized workflows, automated CI validation, and Linux server operations inside real engineering teams.',
     },
   ],
   experience: [
     {
-      period: '2025 – Present',
-      role: 'Self-Hosted Linux & Container Lab',
-      context: 'Personal VPS Environment',
+      period: '2025',
+      role: 'DevOps Internships (LIA 1 & LIA 2)',
+      context: 'Industry Placement',
       summary:
-        'Provisioned and secured an Ubuntu 24.04 VPS running Docker Compose services, Nginx reverse proxy rules, automated APT maintenance, and static portfolio delivery.',
+        'Collaborated on Git feature-branch workflows, CI pipelines, Docker environments, and Linux server maintenance.',
     },
     {
-      period: '2024 – 2025',
-      role: 'Team Coursework & CI/CD Projects',
-      context: 'Academic Group Labs',
+      period: '2024 – Present',
+      role: 'Self-Hosted Contabo VPS & Homelab',
+      context: 'Personal Production Environment',
       summary:
-        'Managed shared Git repositories using feature branches and pull requests, packaged web services into multi-stage Docker images, and deployed test workloads onto Kubernetes clusters.',
+        'Operate an Ubuntu 24.04 VPS running Docker Compose stacks (Immich + PostgreSQL + Redis), Nginx reverse proxy, and Node/TypeScript services under systemd.',
     },
   ],
   skills: [
     {
       group: 'Containers & Orchestration',
-      items: 'Docker · Docker Compose · Kubernetes Deployments & Services · Helm basics',
+      items: 'Docker · Docker Compose · Kubernetes Deployments & Services · Ansible rolling updates',
     },
     {
       group: 'Version Control & CI/CD',
-      items: 'Git branching & rebasing · GitHub Actions · Pull request code reviews',
+      items: 'Git branching & pull requests · GitHub Actions · Automated test & lint gates',
     },
     {
-      group: 'Systems & Web Delivery',
-      items: 'Ubuntu 24.04 LTS · Nginx reverse proxy · Let’s Encrypt TLS · UFW & SSH keys',
+      group: 'Systems & Databases',
+      items: 'Ubuntu Linux · Nginx · systemd · PostgreSQL / SQL',
     },
     {
-      group: 'Languages & Tooling',
-      items: 'Bash · YAML · TypeScript & React · VSCode Remote-SSH',
+      group: 'Languages',
+      items: 'Python · Java · Bash · TypeScript & YAML',
     },
   ],
 };
@@ -78,45 +84,40 @@ export const CV_MOCK_DATA = {
 export const TECH_STACK_MODULES: TechStackModule[] = [
   {
     id: 'Docker',
-    name: 'Docker',
-    context: 'Containerization · Portable Environments',
+    name: 'Docker & Containers',
+    context: 'DevOps-metodik · Containerization',
     image: '/src/assets/images/stack_docker_containers_1795538084580.jpg',
     imageAlt:
       'Minimalist isometric illustration of stacked matte slate and cobalt-blue shipping containers',
     summary:
-      'I use Docker to package applications and their dependencies into lightweight, predictable containers so services run identically on my laptop, in CI, and on a Linux server.',
+      'Packaging services and backing databases into portable, reproducible containers using multi-stage builds and Compose.',
     capabilities: [
-      'Write multi-stage Dockerfiles to keep production images small and fast.',
-      'Orchestrate multi-service stacks (app + database + cache) via Docker Compose.',
-      'Persist stateful volumes safely across container upgrades and restarts.',
+      'Keep production images lean with multi-stage Dockerfiles.',
+      'Wire app + PostgreSQL + Redis stacks with health checks and volumes.',
+      'Isolate runtime secrets cleanly via .env configuration.',
     ],
     examples: [
       {
         id: 'docker-compose',
-        label: 'Multi-Service Compose',
+        label: 'Compose Stack',
         filename: 'docker-compose.yml',
         language: 'yaml',
         outcome:
-          'Starts an application alongside PostgreSQL with isolated networking, health checks, and persistent storage in one command.',
+          'Starts the web service alongside PostgreSQL with isolated networking, health checks, and persistent storage.',
         snippet: `services:
   web:
     build: .
-    ports:
-      - "3000:3000"
+    ports: ["3000:3000"]
     depends_on:
-      db:
-        condition: service_healthy
+      db: { condition: service_healthy }
   db:
     image: postgres:16-alpine
     environment:
       POSTGRES_DB: appdb
       POSTGRES_PASSWORD: \${DB_PASSWORD}
-    volumes:
-      - pg_data:/var/lib/postgresql/data
+    volumes: ["pg_data:/var/lib/postgresql/data"]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
-volumes:
-  pg_data:`,
+      test: ["CMD-SHELL", "pg_isready -U postgres"]`,
       },
       {
         id: 'dockerfile',
@@ -124,141 +125,238 @@ volumes:
         filename: 'Dockerfile',
         language: 'dockerfile',
         outcome:
-          'Compiles static assets in a Node build stage and ships only Nginx plus the compiled dist/ bundle for a ~25 MB image.',
-        snippet: `# Stage 1: Build production bundle
-FROM node:22-alpine AS builder
+          'Compiles assets in a builder stage and ships only production dependencies in the final runtime container.',
+        snippet: `FROM node:24-alpine AS builder
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci
 COPY . .
 RUN npm run build
 
-# Stage 2: Serve static files with Nginx
-FROM nginx:1.27-alpine
-COPY --from=builder /app/dist /usr/share/nginx/html
-EXPOSE 80`,
+FROM node:24-alpine
+WORKDIR /app
+ENV NODE_ENV=production
+COPY --from=builder /app/dist ./dist
+COPY --from=builder /app/package*.json ./
+RUN npm ci --omit=dev
+CMD ["node", "server.ts"]`,
       },
     ],
   },
   {
     id: 'Kubernetes',
-    name: 'Kubernetes',
-    context: 'Container Orchestration · Self-Healing Workloads',
+    name: 'Kubernetes & Ansible',
+    context: 'DevOps-metodik · Orchestration & Rolling Updates',
     image: '/src/assets/images/stack_kubernetes_cluster_1795538084580.jpg',
     imageAlt:
       'Minimalist visualization of interconnected frosted glass compute cubes linked by cobalt pathways',
     summary:
-      'From my coursework I learned how Kubernetes schedules workloads across nodes, automatically replaces failed pods, and rolls out updates without dropping live traffic.',
+      'Declarative container orchestration in Kubernetes paired with zero-downtime rolling updates automated through Ansible.',
     capabilities: [
-      'Define declarative Deployments with readiness probes and replica counts.',
-      'Expose internal pods safely behind ClusterIP or Ingress Services.',
-      'Perform zero-downtime rolling updates and instant rollbacks with kubectl.',
+      'Define Deployments with replicas, rolling strategies, and HTTP probes.',
+      'Update server nodes sequentially with Ansible using serial batches.',
+      'Halt rollouts automatically if /api/health checks fail.',
     ],
     examples: [
       {
         id: 'k8s-deployment',
-        label: 'Deployment & Probes',
+        label: 'K8s Deployment',
         filename: 'deployment.yaml',
         language: 'yaml',
         outcome:
-          'Maintains 3 healthy replicas and verifies /healthz before routing traffic to newly rolled-out pods.',
+          'Maintains 3 healthy replicas and waits for HTTP readiness before routing live traffic to updated pods.',
         snippet: `apiVersion: apps/v1
 kind: Deployment
-metadata:
-  name: portfolio-web
+metadata: { name: portfolio-web }
 spec:
   replicas: 3
-  selector:
-    matchLabels:
-      app: portfolio-web
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
   template:
-    metadata:
-      labels:
-        app: portfolio-web
     spec:
       containers:
         - name: web
-          image: ghcr.io/peewpeew/portfolio:1.2.0
-          ports:
-            - containerPort: 80
+          image: ghcr.io/peewpeew/homelab-vps:latest
           readinessProbe:
-            httpGet:
-              path: /
-              port: 80
-            initialDelaySeconds: 3`,
+            httpGet: { path: /api/health, port: 3000 }`,
       },
       {
-        id: 'k8s-service',
-        label: 'Service & Rollout CLI',
-        filename: 'kubectl-rollout.sh',
-        language: 'bash',
+        id: 'ansible-rolling',
+        label: 'Ansible Rolling Update',
+        filename: 'rolling-update.yml',
+        language: 'yaml',
         outcome:
-          'Applies declarative manifests, watches the rolling update complete, and rolls back safely if a new release fails.',
-        snippet: `# Apply deployment and service definitions
-kubectl apply -f k8s/deployment.yaml -f k8s/service.yaml
-
-# Watch pods roll out cleanly without downtime
-kubectl rollout status deployment/portfolio-web
-
-# Inspect running pods and revert immediately if needed
-kubectl get pods -l app=portfolio-web
-kubectl rollout undo deployment/portfolio-web`,
+          'Restarts one host at a time and verifies 200 OK on /api/health before advancing to the next node.',
+        snippet: `- name: Rolling update web nodes
+  hosts: web_servers
+  serial: 1
+  become: true
+  tasks:
+    - name: Restart portfolio service
+      ansible.builtin.systemd:
+        name: homelab-portfolio
+        state: restarted
+    - name: Wait for health endpoint
+      ansible.builtin.uri:
+        url: http://127.0.0.1:3000/api/health
+        status_code: 200`,
       },
     ],
   },
   {
     id: 'Git',
-    name: 'Git',
-    context: 'Version Control · Clean Collaboration',
+    name: 'Git & CI Pipelines',
+    context: 'Agil utveckling inom DevOps · Version Control',
     image: '/src/assets/images/stack_git_branching_1795538085041.jpg',
     imageAlt:
       'Minimalist sculpture of dark slate and cobalt tracks branching out and merging into one main line',
     summary:
-      'I rely on Git every day to keep project history readable, isolate features on short-lived branches, and pair commits with automated GitHub Actions checks.',
+      'Feature-branch Git collaboration backed by automated GitHub Actions workflows for typechecking, tests, and production builds.',
     capabilities: [
-      'Isolate work cleanly on feature/* branches before merging into main.',
-      'Keep secrets and build artifacts out of history with disciplined .gitignore rules.',
-      'Automate build and lint checks on every push using GitHub Actions workflows.',
+      'Isolate work on feature branches before reviewing and merging to main.',
+      'Gate every push with automated TypeScript, unit test, and build checks.',
+      'Keep secrets and runtime data out of history with clean .gitignore rules.',
     ],
     examples: [
       {
-        id: 'git-workflow',
-        label: 'Branch & PR Flow',
-        filename: 'git-workflow.sh',
-        language: 'bash',
-        outcome:
-          'Keeps main always deployable while isolating new features for review and automated CI validation.',
-        snippet: `# Create a clean feature branch from up-to-date main
-git checkout main
-git pull origin main
-git checkout -b feat/add-cv-viewer
-
-# Stage intentional changes and verify diff before committing
-git status
-git add src/components/CvPage.tsx
-git commit -m "feat: add interactive CV PDF preview"
-git push -u origin feat/add-cv-viewer`,
-      },
-      {
         id: 'git-ci',
-        label: 'GitHub Actions Check',
+        label: 'GitHub Actions CI',
         filename: '.github/workflows/ci.yml',
         language: 'yaml',
         outcome:
-          'Automatically verifies TypeScript types and builds the production bundle on every pull request.',
-        snippet: `name: Verify Build
+          'Runs lint, Node unit tests, and the Vite build automatically on every push or pull request to main.',
+        snippet: `name: CI
 on: [push, pull_request]
-
 jobs:
-  build:
+  website:
     runs-on: ubuntu-latest
+    defaults: { run: { working-directory: website } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-      - run: npm ci
-      - run: npm run lint && npm run build`,
+        with: { node-version: "24" }
+      - run: npm ci && npm run lint
+      - run: npx tsx --test src/utils/cvProfile.test.ts
+      - run: npm run build`,
+      },
+      {
+        id: 'git-workflow',
+        label: 'Branch Workflow',
+        filename: 'git-workflow.sh',
+        language: 'bash',
+        outcome:
+          'Keeps main clean and deployable while isolating each change for automated CI review.',
+        snippet: `git checkout main && git pull origin main
+git checkout -b feat/update-stack
+
+git status
+git add website/
+git commit -m "feat: update tech stack summaries"
+git push -u origin feat/update-stack`,
+      },
+    ],
+  },
+  {
+    id: 'Infrastructure',
+    name: 'Linux Infrastructure',
+    context: 'Infrastruktur · Systems & Networking',
+    image: '/src/assets/images/stack_linux_infrastructure_1796250671165.jpg',
+    imageAlt:
+      'Minimalist isometric render of a modular slate Linux server rack with cobalt optical fiber routing',
+    summary:
+      'Provisioning and securing Ubuntu Linux servers with Nginx reverse proxying, firewalling, DNS/TLS fundamentals, and systemd services.',
+    capabilities: [
+      'Proxy web traffic cleanly from Nginx on port 80/443 to backend apps.',
+      'Supervise Node and container workloads reliably via systemd units.',
+      'Harden SSH access, UFW rules, and unattended security maintenance.',
+    ],
+    examples: [
+      {
+        id: 'nginx-proxy',
+        label: 'Nginx Proxy',
+        filename: 'devops-cv.conf',
+        language: 'nginx',
+        outcome:
+          'Routes external HTTP requests to the local Node server while allowing up to 8 MB CV PDF uploads.',
+        snippet: `server {
+    listen 80;
+    server_name _;
+    client_max_body_size 8m;
+
+    location / {
+        proxy_pass http://localhost:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+    }
+}`,
+      },
+      {
+        id: 'systemd-unit',
+        label: 'systemd Service',
+        filename: 'homelab-portfolio.service',
+        language: 'ini',
+        outcome:
+          'Automatically boots the portfolio server after networking starts and restarts cleanly on failure.',
+        snippet: `[Unit]
+Description=Portfolio & CV Server
+After=network.target
+
+[Service]
+WorkingDirectory=/opt/homelab-vps/website
+EnvironmentFile=/opt/homelab-vps/website/.env
+ExecStart=/usr/bin/node server.ts
+Restart=always
+RestartSec=3`,
+      },
+    ],
+  },
+  {
+    id: 'Python & SQL',
+    name: 'Python, Databases & Testing',
+    context: 'Python · Java · Databasteknik · Testning',
+    image: '/src/assets/images/stack_code_databases_1796250672079.jpg',
+    imageAlt:
+      'Minimalist isometric render of precision slate database storage discs and modular code blocks',
+    summary:
+      'Writing automation scripts and backend logic in Python and Java, designing relational SQL schemas, and verifying reliability with tests.',
+    capabilities: [
+      'Automate health checks and operational tasks with Python scripts.',
+      'Model normalized relational tables and queries in PostgreSQL.',
+      'Catch regressions early using automated unit and validation tests.',
+    ],
+    examples: [
+      {
+        id: 'python-check',
+        label: 'Python Health Check',
+        filename: 'check_service.py',
+        language: 'python',
+        outcome:
+          'Polls the live service health endpoint after deploys and exits non-zero if the app fails to respond.',
+        snippet: `import json
+import sys
+from urllib.request import urlopen
+
+with urlopen("http://127.0.0.1:3000/api/health", timeout=5) as res:
+    payload = json.loads(res.read().decode("utf-8"))
+    if res.status != 200 or not payload.get("ok"):
+        sys.exit(1)
+print("Service healthy")`,
+      },
+      {
+        id: 'sql-schema',
+        label: 'PostgreSQL Schema',
+        filename: 'schema.sql',
+        language: 'sql',
+        outcome:
+          'Stores deployment records with strict primary keys, indexed timestamps, and status constraints.',
+        snippet: `CREATE TABLE deployments (
+  id SERIAL PRIMARY KEY,
+  service_name TEXT NOT NULL,
+  git_sha CHAR(7) NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('healthy', 'failed')),
+  deployed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);`,
       },
     ],
   },
