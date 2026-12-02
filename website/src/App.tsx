@@ -3,8 +3,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { onIdTokenChanged } from 'firebase/auth';
 import { Moon, Sun } from 'lucide-react';
+import { auth } from './lib/firebase';
 import {
   CvProfileState,
   PORTFOLIO_PROFILE,
@@ -14,6 +16,7 @@ import { PortfolioPage, TopBar } from './components/TopBar';
 import { HomePage } from './components/HomePage';
 import { CvPage } from './components/CvPage';
 import { TechStackPage } from './components/TechStackPage';
+import { ObservabilityPage } from './components/ObservabilityPage';
 import { OwnerPage } from './components/OwnerPage';
 
 type AppPage = PortfolioPage | 'owner';
@@ -40,6 +43,7 @@ function readPageFromHash(): AppPage {
   const hash = window.location.hash.replace('#', '').toLowerCase();
   if (hash === 'cv') return 'cv';
   if (hash === 'stack' || hash === 'tech-stack') return 'stack';
+  if (hash === 'observability' || hash === 'metrics') return 'observability';
   if (hash === 'owner') return 'owner';
   return 'home';
 }
@@ -50,7 +54,35 @@ export default function App() {
   const [profile, setProfile] = useState<CvProfileState>(PORTFOLIO_PROFILE);
   const [pdfMeta, setPdfMeta] = useState<UploadedPdfMeta | null>(null);
   const [authToken, setAuthToken] = useState<string | null>(null);
-  const [setupRequired, setSetupRequired] = useState(false);
+  const [userEmail, setUserEmail] = useState<string | null>(null);
+  const [isOwner, setIsOwner] = useState(false);
+  const [ownerClaimed, setOwnerClaimed] = useState(false);
+  const [authChecking, setAuthChecking] = useState(false);
+
+  const verifyAuthStatus = useCallback(async (token: string | null) => {
+    setAuthChecking(Boolean(token));
+    try {
+      const res = await fetch('/api/auth/status', {
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        authenticated?: boolean;
+        isOwner?: boolean;
+        email?: string | null;
+        ownerClaimed?: boolean;
+      };
+      setOwnerClaimed(Boolean(data.ownerClaimed));
+      setIsOwner(Boolean(data.authenticated && data.isOwner));
+      if (data.email) {
+        setUserEmail(data.email);
+      }
+    } catch {
+      // Ignore auth status errors on initial public render
+    } finally {
+      setAuthChecking(false);
+    }
+  }, []);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
@@ -87,20 +119,34 @@ export default function App() {
         // Keep bundled fallback profile if server is unreachable
       });
 
-    fetch('/api/auth/status')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { setupRequired?: boolean } | null) => {
-        if (!active || !data) return;
-        setSetupRequired(Boolean(data.setupRequired));
-      })
-      .catch(() => {
-        // Ignore auth status errors on initial public render
-      });
+    verifyAuthStatus(null);
+
+    const unsubscribe = onIdTokenChanged(auth, async (user) => {
+      if (!active) return;
+      if (!user) {
+        setAuthToken(null);
+        setUserEmail(null);
+        setIsOwner(false);
+        return;
+      }
+      try {
+        const token = await user.getIdToken();
+        if (!active) return;
+        setAuthToken(token);
+        setUserEmail(user.email ?? null);
+        await verifyAuthStatus(token);
+      } catch {
+        if (!active) return;
+        setAuthToken(null);
+        setIsOwner(false);
+      }
+    });
 
     return () => {
       active = false;
+      unsubscribe();
     };
-  }, []);
+  }, [verifyAuthStatus]);
 
   const handleToggleTheme = () => {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
@@ -135,17 +181,27 @@ export default function App() {
 
         {activePage === 'stack' && <TechStackPage />}
 
+        {activePage === 'observability' && <ObservabilityPage />}
+
         {activePage === 'owner' && (
           <OwnerPage
             profile={profile}
             pdfMeta={pdfMeta}
             authToken={authToken}
-            setupRequired={setupRequired}
-            onAuthSuccess={(token) => {
+            userEmail={userEmail}
+            isOwner={isOwner}
+            ownerClaimed={ownerClaimed}
+            authChecking={authChecking}
+            onAuthTokenRefresh={async (token, email) => {
               setAuthToken(token);
-              setSetupRequired(false);
+              setUserEmail(email);
+              await verifyAuthStatus(token);
             }}
-            onSignOut={() => setAuthToken(null)}
+            onSignedOut={() => {
+              setAuthToken(null);
+              setUserEmail(null);
+              setIsOwner(false);
+            }}
             onProfileUpdated={setProfile}
             onPdfUpdated={setPdfMeta}
             onNavigate={handleNavigate}
@@ -193,6 +249,16 @@ export default function App() {
               className="hover:text-zinc-900 dark:hover:text-zinc-100"
             >
               Tech Stack
+            </a>
+            <a
+              href="#observability"
+              onClick={(e) => {
+                e.preventDefault();
+                handleNavigate('observability');
+              }}
+              className="hover:text-zinc-900 dark:hover:text-zinc-100"
+            >
+              Observability
             </a>
             <a
               href={profile.linkedinUrl}

@@ -1,10 +1,27 @@
 import 'dotenv/config';
 import crypto from 'node:crypto';
-import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import express from 'express';
-import type { NextFunction, Request, Response } from 'express';
+import type { Request, Response } from 'express';
+import {
+  deleteActiveCvDocument,
+  getActiveCvDocument,
+  getActiveCvMeta,
+  getPortfolioProfileRecord,
+  getRecentMetricSnapshots,
+  recordMetricSnapshot,
+  saveActiveCvDocument,
+  savePortfolioProfileRecord,
+} from './src/db/portfolio.ts';
+import { adminAuth } from './src/lib/firebase-admin.ts';
+import {
+  type AuthRequest,
+  extractBearerToken,
+  isAuthorizedOwner,
+  requireAuth,
+  requireOwner,
+} from './src/middleware/auth.ts';
 import {
   MAX_CV_PDF_BYTES,
   PORTFOLIO_PROFILE,
@@ -18,79 +35,20 @@ import {
 import type {
   CuratedGithubRepo,
   CvProfileState,
-  UploadedPdfMeta,
 } from './src/utils/cvProfile.ts';
 import {
-  hashPassword,
-  resolveConfinedPath,
-  signSessionToken,
-  timingSafeEqualStrings,
-  verifyPassword,
-  verifySessionToken,
-} from './src/utils/serverAuth.ts';
-
-interface StoredAdminRecord {
-  hash: string;
-  salt: string;
-  createdAt: string;
-}
+  buildObservabilitySnapshot,
+  formatPrometheusMetrics,
+  getRuntimeSummary,
+  recordHttpMetric,
+} from './src/utils/observability.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST?.trim();
-const DATA_DIR = path.resolve(process.cwd(), 'data');
-const PROFILE_FILE = resolveConfinedPath(DATA_DIR, 'profile.json');
-const ADMIN_FILE = resolveConfinedPath(DATA_DIR, 'admin.json');
-const CV_PDF_FILE = resolveConfinedPath(DATA_DIR, 'cv.pdf');
-const CV_META_FILE = resolveConfinedPath(DATA_DIR, 'cv.meta.json');
-const SESSION_SECRET =
-  process.env.SESSION_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
+const SNAPSHOT_INTERVAL_MS = 15_000;
 
-function ensureDataDir(): void {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-}
-
-function writeFileAtomic(targetPath: string, content: Buffer | string, mode?: number): void {
-  ensureDataDir();
-  const tempName = `.tmp-${process.pid}-${crypto.randomUUID()}`;
-  const tempPath = resolveConfinedPath(DATA_DIR, tempName);
-  fs.writeFileSync(tempPath, content, mode ? { mode } : undefined);
-  fs.renameSync(tempPath, targetPath);
-}
-
-function writeJsonAtomic(targetPath: string, data: unknown, mode?: number): void {
-  writeFileAtomic(targetPath, JSON.stringify(data, null, 2), mode);
-}
-
-function getEnvAdminPassword(): string {
-  return process.env.ADMIN_PASSWORD?.trim() || '';
-}
-
-function readAdminRecord(): StoredAdminRecord | null {
-  if (!fs.existsSync(ADMIN_FILE)) return null;
-  try {
-    const raw = fs.readFileSync(ADMIN_FILE, 'utf8');
-    const parsed = JSON.parse(raw) as Partial<StoredAdminRecord>;
-    if (
-      typeof parsed.hash === 'string' &&
-      typeof parsed.salt === 'string' &&
-      parsed.hash.length > 0 &&
-      parsed.salt.length > 0
-    ) {
-      return {
-        hash: parsed.hash,
-        salt: parsed.salt,
-        createdAt: typeof parsed.createdAt === 'string' ? parsed.createdAt : '',
-      };
-    }
-  } catch {
-    return null;
-  }
-  return null;
-}
-
-function isSetupRequired(): boolean {
-  return !getEnvAdminPassword() && !readAdminRecord();
-}
+let lastSnapshotPersistMs = 0;
+let snapshotPersistInFlight = false;
 
 function sanitizeFilename(rawName: string): string {
   const base = path.basename(rawName || 'cv.pdf').replace(/[^A-Za-z0-9._-]/g, '_');
@@ -99,145 +57,66 @@ function sanitizeFilename(rawName: string): string {
   return withName.toLowerCase().endsWith('.pdf') ? withName : `${withName}.pdf`;
 }
 
-function sanitizeStoredProfile(candidate: Partial<CvProfileState>): CvProfileState {
-  const fullName =
-    typeof candidate.fullName === 'string' && candidate.fullName.trim()
-      ? candidate.fullName.trim().slice(0, 120)
-      : PORTFOLIO_PROFILE.fullName;
-  const headline =
-    typeof candidate.headline === 'string' && candidate.headline.trim()
-      ? candidate.headline.trim().slice(0, 160)
-      : PORTFOLIO_PROFILE.headline;
-  const location =
-    typeof candidate.location === 'string' && candidate.location.trim()
-      ? candidate.location.trim().slice(0, 120)
-      : PORTFOLIO_PROFILE.location;
-  const availability =
-    typeof candidate.availability === 'string' && candidate.availability.trim()
-      ? candidate.availability.trim().slice(0, 120)
-      : PORTFOLIO_PROFILE.availability;
-  const introBio =
-    typeof candidate.introBio === 'string' && candidate.introBio.trim()
-      ? candidate.introBio.trim().slice(0, 1200)
-      : PORTFOLIO_PROFILE.introBio;
-
-  const linkedinCandidate =
-    typeof candidate.linkedinUrl === 'string' ? candidate.linkedinUrl.trim() : '';
-  const linkedinUrl = isSafeHttpUrl(linkedinCandidate)
-    ? linkedinCandidate
-    : PORTFOLIO_PROFILE.linkedinUrl;
-
-  let repos: CuratedGithubRepo[] = PORTFOLIO_PROFILE.repos;
-  if (Array.isArray(candidate.repos)) {
-    repos = candidate.repos
-      .filter((item): item is CuratedGithubRepo => Boolean(item && typeof item === 'object'))
-      .slice(0, 12)
-      .flatMap((item, index) => {
-        if (
-          typeof item.label !== 'string' ||
-          typeof item.url !== 'string' ||
-          !isSafeHttpUrl(item.url)
-        ) {
-          return [];
-        }
-        return [
-          {
-            id:
-              typeof item.id === 'string' && item.id.trim()
-                ? item.id.trim().slice(0, 80)
-                : `repo-${index + 1}`,
-            label: item.label.trim().slice(0, 120),
-            url: item.url.trim(),
-            description:
-              typeof item.description === 'string' && item.description.trim()
-                ? item.description.trim().slice(0, 280)
-                : 'Selected GitHub repository',
-          },
-        ];
-      });
-  }
-
-  return {
-    fullName,
-    headline,
-    location,
-    availability,
-    introBio,
-    linkedinUrl,
-    repos,
-  };
+function normalizeRouteLabel(rawPath: string): string {
+  if (rawPath === '/metrics') return '/metrics';
+  if (rawPath.startsWith('/api/profile')) return '/api/profile';
+  if (rawPath.startsWith('/api/cv.pdf')) return '/api/cv.pdf';
+  if (rawPath.startsWith('/api/cv')) return '/api/cv';
+  if (rawPath.startsWith('/api/observability')) return '/api/observability';
+  if (rawPath.startsWith('/api/auth/status')) return '/api/auth/status';
+  if (rawPath.startsWith('/api/health')) return '/api/health';
+  if (rawPath.startsWith('/api/')) return '/api/other';
+  if (rawPath.startsWith('/assets/') || rawPath.startsWith('/src/')) return '/assets';
+  return '/';
 }
 
-function readStoredProfile(): CvProfileState {
-  if (!fs.existsSync(PROFILE_FILE)) {
-    return PORTFOLIO_PROFILE;
-  }
-  try {
-    const raw = fs.readFileSync(PROFILE_FILE, 'utf8');
-    const parsed = JSON.parse(raw) as Partial<CvProfileState>;
-    return sanitizeStoredProfile(parsed);
-  } catch {
-    return PORTFOLIO_PROFILE;
-  }
-}
-
-function readStoredPdfMeta(): UploadedPdfMeta | null {
-  if (!fs.existsSync(CV_PDF_FILE)) {
-    return null;
-  }
-  try {
-    const stats = fs.statSync(CV_PDF_FILE);
-    if (!stats.isFile() || stats.size <= 0) {
-      return null;
-    }
-    if (fs.existsSync(CV_META_FILE)) {
-      const raw = fs.readFileSync(CV_META_FILE, 'utf8');
-      const parsed = JSON.parse(raw) as Partial<UploadedPdfMeta>;
-      if (typeof parsed.fileName === 'string' && parsed.fileName.trim()) {
-        return {
-          fileName: sanitizeFilename(parsed.fileName),
-          sizeBytes: stats.size,
-          uploadedAt:
-            typeof parsed.uploadedAt === 'string'
-              ? parsed.uploadedAt
-              : stats.mtime.toISOString(),
-        };
-      }
-    }
-    return {
-      fileName: 'cv.pdf',
-      sizeBytes: stats.size,
-      uploadedAt: stats.mtime.toISOString(),
-    };
-  } catch {
-    return null;
-  }
-}
-
-function extractBearerToken(req: Request): string {
-  const header = req.headers.authorization;
-  if (!header || !header.startsWith('Bearer ')) return '';
-  return header.slice('Bearer '.length).trim();
-}
-
-function isRequestAuthenticated(req: Request): boolean {
-  const token = extractBearerToken(req);
-  if (!token) return false;
-  return verifySessionToken(token, SESSION_SECRET);
-}
-
-function requireOwnerAuth(req: Request, res: Response, next: NextFunction): void {
-  if (!isRequestAuthenticated(req)) {
-    res.status(401).json({ error: 'Owner authentication is required.' });
+function maybePersistRuntimeSnapshot(): void {
+  const now = Date.now();
+  if (snapshotPersistInFlight || now - lastSnapshotPersistMs < SNAPSHOT_INTERVAL_MS) {
     return;
   }
-  next();
+  lastSnapshotPersistMs = now;
+  snapshotPersistInFlight = true;
+
+  const summary = getRuntimeSummary();
+  recordMetricSnapshot({
+    cpuPercent: Math.round(summary.cpuPercent),
+    memoryUsedMb: Math.round(summary.memoryUsedMb),
+    memoryTotalMb: Math.round(summary.memoryTotalMb),
+    httpRequestsTotal: summary.httpRequestsTotal,
+    httpErrorsTotal: summary.httpErrorsTotal,
+    avgLatencyMs: Math.round(summary.avgLatencyMs),
+    uptimeSeconds: Math.round(summary.uptimeSeconds),
+  })
+    .catch(() => {
+      // Metric persistence is non-fatal when DB is cold or unavailable
+    })
+    .finally(() => {
+      snapshotPersistInFlight = false;
+    });
 }
 
 async function startServer(): Promise<void> {
   const app = express();
   app.disable('x-powered-by');
   app.use(express.json({ limit: '6mb' }));
+
+  app.use((req, res, next) => {
+    const startNs = process.hrtime.bigint();
+    res.on('finish', () => {
+      const durationMs = Number(process.hrtime.bigint() - startNs) / 1_000_000;
+      const route = normalizeRouteLabel(req.path || '/');
+      if (route !== '/assets') {
+        recordHttpMetric({
+          method: req.method,
+          route,
+          statusCode: res.statusCode,
+          durationMs,
+        });
+      }
+    });
+    next();
+  });
 
   app.use('/api', (_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -249,97 +128,101 @@ async function startServer(): Promise<void> {
     res.json({ ok: true });
   });
 
-  app.get('/api/profile', (_req, res) => {
-    res.json({
-      profile: readStoredProfile(),
-      pdfMeta: readStoredPdfMeta(),
-    });
+  app.get('/metrics', (_req, res) => {
+    maybePersistRuntimeSnapshot();
+    res.setHeader('Content-Type', 'text/plain; version=0.0.4; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(formatPrometheusMetrics());
   });
 
-  app.get('/api/cv.pdf', (_req, res) => {
-    const meta = readStoredPdfMeta();
-    if (!meta || !fs.existsSync(CV_PDF_FILE)) {
-      res.status(404).json({ error: 'No CV PDF has been published yet.' });
-      return;
+  app.get('/api/observability', async (_req, res) => {
+    maybePersistRuntimeSnapshot();
+    let history: Awaited<ReturnType<typeof getRecentMetricSnapshots>> = [];
+    try {
+      history = await getRecentMetricSnapshots(24);
+    } catch {
+      // Return live runtime snapshot seamlessly even if history is temporarily empty/unavailable
     }
 
-    res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `inline; filename="${meta.fileName}"`);
-    res.sendFile(CV_PDF_FILE);
+    const snapshot = await buildObservabilitySnapshot(history);
+    res.json(snapshot);
   });
 
-  app.get('/api/auth/status', (req, res) => {
-    res.json({
-      authenticated: isRequestAuthenticated(req),
-      setupRequired: isSetupRequired(),
-    });
-  });
-
-  app.post('/api/auth/setup', (req, res) => {
-    if (!isSetupRequired()) {
-      res.status(409).json({ error: 'Owner access is already configured.' });
-      return;
-    }
-
-    const body = req.body as { password?: unknown };
-    const password = typeof body?.password === 'string' ? body.password : '';
-    if (password.trim().length < 8 || password.length > 128) {
-      res.status(400).json({
-        error: 'Choose an owner password between 8 and 128 characters.',
+  app.get('/api/profile', async (_req, res) => {
+    try {
+      const [profileRecord, pdfMeta] = await Promise.all([
+        getPortfolioProfileRecord(),
+        getActiveCvMeta(),
+      ]);
+      res.json({
+        profile: profileRecord.profile,
+        pdfMeta,
       });
-      return;
+    } catch {
+      res.json({
+        profile: PORTFOLIO_PROFILE,
+        pdfMeta: null,
+      });
     }
-
-    const { hash, salt } = hashPassword(password);
-    const record: StoredAdminRecord = {
-      hash,
-      salt,
-      createdAt: new Date().toISOString(),
-    };
-    writeJsonAtomic(ADMIN_FILE, record, 0o600);
-
-    res.status(201).json({
-      token: signSessionToken(SESSION_SECRET),
-    });
   });
 
-  app.post('/api/auth/login', (req, res) => {
-    if (isSetupRequired()) {
-      res.status(409).json({
-        error: 'No owner password is configured yet. Complete initial setup first.',
-      });
-      return;
-    }
-
-    const body = req.body as { password?: unknown };
-    const password = typeof body?.password === 'string' ? body.password : '';
-    if (!password) {
-      res.status(400).json({ error: 'Enter the owner password.' });
-      return;
-    }
-
-    const envPassword = getEnvAdminPassword();
-    let valid = false;
-    if (envPassword) {
-      valid = timingSafeEqualStrings(password, envPassword);
-    } else {
-      const record = readAdminRecord();
-      if (record) {
-        valid = verifyPassword(password, record.hash, record.salt);
+  app.get('/api/cv.pdf', async (_req, res) => {
+    try {
+      const document = await getActiveCvDocument();
+      if (!document || document.buffer.length <= 0) {
+        res.status(404).json({ error: 'No CV PDF has been published yet.' });
+        return;
       }
+
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `inline; filename="${document.meta.fileName}"`);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.send(document.buffer);
+    } catch {
+      res.status(503).json({ error: 'Unable to retrieve the published CV PDF right now.' });
+    }
+  });
+
+  app.get('/api/auth/status', async (req: Request, res: Response) => {
+    let ownerClaimed = false;
+    try {
+      const record = await getPortfolioProfileRecord();
+      ownerClaimed = Boolean(record.ownerUid);
+    } catch {
+      ownerClaimed = false;
     }
 
-    if (!valid) {
-      res.status(401).json({ error: 'Incorrect owner password.' });
+    const token = extractBearerToken(req);
+    if (!token) {
+      res.json({
+        authenticated: false,
+        isOwner: false,
+        email: null,
+        ownerClaimed,
+      });
       return;
     }
 
-    res.json({
-      token: signSessionToken(SESSION_SECRET),
-    });
+    try {
+      const decoded = await adminAuth.verifyIdToken(token);
+      const isOwner = await isAuthorizedOwner(decoded);
+      res.json({
+        authenticated: true,
+        isOwner,
+        email: decoded.email ?? null,
+        ownerClaimed,
+      });
+    } catch {
+      res.json({
+        authenticated: false,
+        isOwner: false,
+        email: null,
+        ownerClaimed,
+      });
+    }
   });
 
-  app.put('/api/profile', requireOwnerAuth, (req, res) => {
+  app.put('/api/profile', requireAuth, requireOwner, async (req: AuthRequest, res: Response) => {
     const body = req.body as Partial<CvProfileState>;
     if (!body || typeof body !== 'object') {
       res.status(400).json({ error: 'Profile payload is required.' });
@@ -434,11 +317,15 @@ async function startServer(): Promise<void> {
       repos: validatedRepos,
     };
 
-    writeJsonAtomic(PROFILE_FILE, updated);
-    res.json({ profile: updated });
+    try {
+      const saved = await savePortfolioProfileRecord(req.user!.uid, updated);
+      res.json({ profile: saved });
+    } catch {
+      res.status(500).json({ error: 'Unable to save profile updates.' });
+    }
   });
 
-  app.post('/api/cv', requireOwnerAuth, (req, res) => {
+  app.post('/api/cv', requireAuth, requireOwner, async (req: AuthRequest, res: Response) => {
     const body = req.body as {
       fileName?: unknown;
       contentType?: unknown;
@@ -481,26 +368,26 @@ async function startServer(): Promise<void> {
       return;
     }
 
-    const pdfMeta: UploadedPdfMeta = {
-      fileName,
-      sizeBytes: buffer.length,
-      uploadedAt: new Date().toISOString(),
-    };
-
-    writeFileAtomic(CV_PDF_FILE, buffer);
-    writeJsonAtomic(CV_META_FILE, pdfMeta);
-
-    res.status(201).json({ pdfMeta });
+    try {
+      const pdfMeta = await saveActiveCvDocument({
+        ownerUid: req.user!.uid,
+        fileName,
+        sizeBytes: buffer.length,
+        contentBase64: cleanedBase64,
+      });
+      res.status(201).json({ pdfMeta });
+    } catch {
+      res.status(500).json({ error: 'Unable to save CV PDF document.' });
+    }
   });
 
-  app.delete('/api/cv', requireOwnerAuth, (_req, res) => {
-    if (fs.existsSync(CV_PDF_FILE)) {
-      fs.unlinkSync(CV_PDF_FILE);
+  app.delete('/api/cv', requireAuth, requireOwner, async (_req: AuthRequest, res: Response) => {
+    try {
+      await deleteActiveCvDocument();
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ error: 'Unable to remove CV PDF document.' });
     }
-    if (fs.existsSync(CV_META_FILE)) {
-      fs.unlinkSync(CV_META_FILE);
-    }
-    res.json({ ok: true });
   });
 
   app.use('/api', (_req, res) => {
@@ -521,7 +408,7 @@ async function startServer(): Promise<void> {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
-    const indexHtml = resolveConfinedPath(distDir, 'index.html');
+    const indexHtml = path.resolve(distDir, 'index.html');
     app.use(express.static(distDir));
     app.get('*', (_req, res) => {
       res.sendFile(indexHtml);

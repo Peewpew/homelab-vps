@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import path from 'node:path';
 import {
   MAX_CV_PDF_BYTES,
   PORTFOLIO_PROFILE,
@@ -12,16 +11,13 @@ import {
   parseGithubRepoInput,
   validateIntroFields,
   validatePdfFileMeta,
-} from './cvProfile';
+} from './cvProfile.ts';
+import { TECH_STACK_MODULES, filterTechStackModules } from '../data/techStackContent.ts';
 import {
-  hashPassword,
-  resolveConfinedPath,
-  signSessionToken,
-  timingSafeEqualStrings,
-  verifyPassword,
-  verifySessionToken,
-} from './serverAuth';
-import { TECH_STACK_MODULES, filterTechStackModules } from '../data/techStackContent';
+  buildObservabilitySnapshot,
+  formatPrometheusMetrics,
+  recordHttpMetric,
+} from './observability.ts';
 
 test('PORTFOLIO_PROFILE and validation helpers validate inputs accurately', () => {
   assert.equal(validateIntroFields(PORTFOLIO_PROFILE).valid, true);
@@ -62,24 +58,6 @@ test('LinkedIn and GitHub repo parsers normalize and reject invalid entries', ()
   assert.equal(parseGithubRepoInput({ repoOrUrl: 'bad repo' }).valid, false);
 });
 
-test('scrypt password hashing, HMAC session tokens, and path confinement enforce security', () => {
-  const { hash, salt } = hashPassword('super-secret-pass');
-  assert.equal(verifyPassword('super-secret-pass', hash, salt), true);
-  assert.equal(verifyPassword('wrong-pass', hash, salt), false);
-  assert.equal(timingSafeEqualStrings('abc', 'abc'), true);
-  assert.equal(timingSafeEqualStrings('abc', 'abd'), false);
-
-  const secret = 'test-signing-secret';
-  const token = signSessionToken(secret, 60_000);
-  assert.equal(verifySessionToken(token, secret), true);
-  assert.equal(verifySessionToken(token, 'wrong-secret'), false);
-  assert.equal(verifySessionToken(token, secret, Date.now() + 120_000), false);
-
-  const confined = resolveConfinedPath('/tmp/data', 'cv.pdf');
-  assert.equal(confined, path.resolve('/tmp/data', 'cv.pdf'));
-  assert.throws(() => resolveConfinedPath('/tmp/data', '../etc/passwd'));
-});
-
 test('filterTechStackModules returns 5 compact summaries covering all core categories', () => {
   assert.equal(TECH_STACK_MODULES.length, 5);
   assert.deepEqual(
@@ -89,4 +67,36 @@ test('filterTechStackModules returns 5 compact summaries covering all core categ
   assert.equal(filterTechStackModules('Docker').length, 1);
   assert.equal(filterTechStackModules('Infrastructure').length, 1);
   assert.equal(filterTechStackModules('Python & SQL').length, 1);
+});
+
+test('observability records HTTP telemetry and formats Prometheus exposition', async () => {
+  recordHttpMetric({
+    method: 'GET',
+    route: '/api/profile',
+    statusCode: 200,
+    durationMs: 14.5,
+  });
+
+  const metricsText = formatPrometheusMetrics();
+  assert.match(metricsText, /# TYPE portfolio_http_requests_total counter/);
+  assert.match(metricsText, /portfolio_http_requests_total\{method="GET",route="\/api\/profile",status="2xx"\}/);
+  assert.match(metricsText, /# TYPE portfolio_http_request_duration_ms histogram/);
+
+  const snapshot = await buildObservabilitySnapshot([
+    {
+      cpuPercent: 12,
+      memoryUsedMb: 512,
+      memoryTotalMb: 2048,
+      httpRequestsTotal: 1,
+      httpErrorsTotal: 0,
+      avgLatencyMs: 14,
+      uptimeSeconds: 120,
+      recordedAt: new Date().toISOString(),
+    },
+  ]);
+
+  assert.equal(snapshot.scrapeEndpoint, '/metrics');
+  assert.equal(snapshot.series.length, 2);
+  assert.ok(snapshot.targets.length >= 2);
+  assert.ok(snapshot.current.httpRequestsTotal >= 1);
 });

@@ -1,18 +1,20 @@
-import { FormEvent, useRef, useState } from 'react';
+import { FormEvent, useEffect, useRef, useState } from 'react';
+import { signInWithPopup, signOut } from 'firebase/auth';
 import {
   ArrowLeft,
   Check,
   ExternalLink,
   FileText,
   FolderGit2,
-  KeyRound,
   Lock,
   LogOut,
   Plus,
   Save,
+  ShieldAlert,
   Trash2,
   Upload,
 } from 'lucide-react';
+import { auth, googleAuthProvider } from '../lib/firebase';
 import {
   CvProfileState,
   MAX_CV_PDF_BYTES,
@@ -30,9 +32,12 @@ interface OwnerPageProps {
   profile: CvProfileState;
   pdfMeta: UploadedPdfMeta | null;
   authToken: string | null;
-  setupRequired: boolean;
-  onAuthSuccess: (token: string) => void;
-  onSignOut: () => void;
+  userEmail: string | null;
+  isOwner: boolean;
+  ownerClaimed: boolean;
+  authChecking: boolean;
+  onAuthTokenRefresh: (token: string, email: string | null) => Promise<void>;
+  onSignedOut: () => void;
   onProfileUpdated: (profile: CvProfileState) => void;
   onPdfUpdated: (pdfMeta: UploadedPdfMeta | null) => void;
   onNavigate: (page: PortfolioPage | 'owner') => void;
@@ -53,15 +58,16 @@ export function OwnerPage({
   profile,
   pdfMeta,
   authToken,
-  setupRequired,
-  onAuthSuccess,
-  onSignOut,
+  userEmail,
+  isOwner,
+  ownerClaimed,
+  authChecking,
+  onAuthTokenRefresh,
+  onSignedOut,
   onProfileUpdated,
   onPdfUpdated,
   onNavigate,
 }: OwnerPageProps) {
-  const [passwordInput, setPasswordInput] = useState('');
-  const [confirmPasswordInput, setConfirmPasswordInput] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
   const [authLoading, setAuthLoading] = useState(false);
 
@@ -93,55 +99,40 @@ export function OwnerPage({
   const [uploadingPdf, setUploadingPdf] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const syncLocalDraftFromProfile = (next: CvProfileState) => {
-    setFullName(next.fullName);
-    setHeadline(next.headline);
-    setLocation(next.location);
-    setAvailability(next.availability);
-    setIntroBio(next.introBio);
-    setLinkedinUrl(next.linkedinUrl);
-  };
+  useEffect(() => {
+    setFullName(profile.fullName);
+    setHeadline(profile.headline);
+    setLocation(profile.location);
+    setAvailability(profile.availability);
+    setIntroBio(profile.introBio);
+    setLinkedinUrl(profile.linkedinUrl);
+  }, [profile]);
 
-  const handleAuthSubmit = async (event: FormEvent) => {
-    event.preventDefault();
+  const handleGoogleSignIn = async () => {
     setAuthError(null);
-
-    if (setupRequired) {
-      if (passwordInput.trim().length < 8) {
-        setAuthError('Password must be at least 8 characters long.');
-        return;
-      }
-      if (passwordInput !== confirmPasswordInput) {
-        setAuthError('Passwords do not match.');
-        return;
-      }
-    } else if (!passwordInput) {
-      setAuthError('Enter your owner password.');
-      return;
-    }
-
     setAuthLoading(true);
     try {
-      const endpoint = setupRequired ? '/api/auth/setup' : '/api/auth/login';
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password: passwordInput }),
-      });
-      const payload = (await response.json()) as { token?: string; error?: string };
-      if (!response.ok || !payload.token) {
-        setAuthError(payload.error || 'Authentication failed.');
-        return;
+      const result = await signInWithPopup(auth, googleAuthProvider);
+      const token = await result.user.getIdToken();
+      await onAuthTokenRefresh(token, result.user.email ?? null);
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      if (code === 'auth/popup-closed-by-user') {
+        setAuthError('Sign-in popup was closed before completing.');
+      } else {
+        setAuthError('Google sign-in failed. Verify popup permissions and try again.');
       }
-
-      setPasswordInput('');
-      setConfirmPasswordInput('');
-      syncLocalDraftFromProfile(profile);
-      onAuthSuccess(payload.token);
-    } catch {
-      setAuthError('Unable to reach the portfolio server.');
     } finally {
       setAuthLoading(false);
+    }
+  };
+
+  const handleSignOutClick = async () => {
+    setAuthError(null);
+    try {
+      await signOut(auth);
+    } finally {
+      onSignedOut();
     }
   };
 
@@ -149,7 +140,7 @@ export function OwnerPage({
     nextProfile: CvProfileState
   ): Promise<{ ok: boolean; error?: string; saved?: CvProfileState }> => {
     if (!authToken) {
-      return { ok: false, error: 'Sign in as owner first.' };
+      return { ok: false, error: 'Sign in with Google first.' };
     }
 
     const response = await fetch('/api/profile', {
@@ -163,7 +154,7 @@ export function OwnerPage({
 
     const data = (await response.json()) as { profile?: CvProfileState; error?: string };
     if (response.status === 401) {
-      onSignOut();
+      await handleSignOutClick();
       return { ok: false, error: 'Session expired. Please sign in again.' };
     }
     if (!response.ok || !data.profile) {
@@ -370,7 +361,7 @@ export function OwnerPage({
         error?: string;
       };
       if (response.status === 401) {
-        onSignOut();
+        await handleSignOutClick();
         setPdfStatus({ type: 'error', message: 'Session expired. Please sign in again.' });
         return;
       }
@@ -410,7 +401,7 @@ export function OwnerPage({
         headers: { Authorization: `Bearer ${authToken}` },
       });
       if (response.status === 401) {
-        onSignOut();
+        await handleSignOutClick();
         setPdfStatus({ type: 'error', message: 'Session expired. Please sign in again.' });
         return;
       }
@@ -449,83 +440,91 @@ export function OwnerPage({
           <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-6 sm:p-8 space-y-6">
             <div className="space-y-2">
               <div className="inline-flex items-center gap-2 text-xs font-medium text-blue-600 dark:text-blue-400">
-                {setupRequired ? (
-                  <KeyRound className="w-4 h-4" />
-                ) : (
-                  <Lock className="w-4 h-4" />
-                )}
-                <span>{setupRequired ? 'Initial Owner Setup' : 'Owner Sign In'}</span>
+                <Lock className="w-4 h-4" />
+                <span>Owner Authentication</span>
               </div>
               <h1 className="font-display text-2xl font-bold tracking-tight text-zinc-950 dark:text-zinc-50">
-                {setupRequired ? 'Claim Owner Access' : 'Sign in to manage CV'}
+                {ownerClaimed ? 'Sign in to manage portfolio' : 'Claim owner access'}
               </h1>
               <p className="text-sm text-zinc-600 dark:text-zinc-300 leading-relaxed">
-                {setupRequired
-                  ? 'Set your private owner password once to protect PDF uploads, LinkedIn updates, and repository links. Visitors remain read-only.'
-                  : 'Enter your owner password to upload a new CV PDF or update your intro, LinkedIn URL, and GitHub repositories.'}
+                {ownerClaimed
+                  ? 'Sign in with your authorized Google account to publish a new CV PDF or update your bio, LinkedIn URL, and featured repositories.'
+                  : 'Sign in with Google to claim ownership of this portfolio and manage your CV PDF, bio, and repository links. Public visitors remain strictly read-only.'}
               </p>
             </div>
 
-            <form onSubmit={handleAuthSubmit} className="space-y-4">
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="owner-password"
-                  className="block text-xs font-semibold text-zinc-900 dark:text-zinc-100"
-                >
-                  {setupRequired ? 'New Owner Password (min. 8 characters)' : 'Owner Password'}
-                </label>
-                <input
-                  id="owner-password"
-                  type="password"
-                  autoComplete={setupRequired ? 'new-password' : 'current-password'}
-                  value={passwordInput}
-                  onChange={(e) => setPasswordInput(e.target.value)}
-                  className={inputClassName}
-                  placeholder="Enter password"
-                />
+            {authError && (
+              <p className="text-xs font-medium text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded-lg px-3 py-2">
+                {authError}
+              </p>
+            )}
+
+            <button
+              type="button"
+              disabled={authLoading}
+              onClick={handleGoogleSignIn}
+              className="w-full inline-flex items-center justify-center gap-2.5 px-4 py-2.5 text-sm font-medium text-white dark:text-zinc-950 bg-zinc-950 dark:bg-zinc-100 hover:bg-zinc-800 dark:hover:bg-white disabled:opacity-60 rounded-lg transition-colors"
+            >
+              <Lock className="w-4 h-4" />
+              <span>{authLoading ? 'Signing in...' : 'Sign in with Google'}</span>
+            </button>
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  if (authChecking) {
+    return (
+      <section className="py-16 bg-zinc-50 dark:bg-zinc-950 min-h-[calc(100vh-8rem)]">
+        <div className="max-w-md mx-auto px-4 sm:px-6">
+          <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-6 text-sm text-zinc-600 dark:text-zinc-300">
+            Verifying owner permissions...
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  if (!isOwner) {
+    return (
+      <section className="py-16 bg-zinc-50 dark:bg-zinc-950 min-h-[calc(100vh-8rem)]">
+        <div className="max-w-md mx-auto px-4 sm:px-6 space-y-6">
+          <button
+            type="button"
+            onClick={() => onNavigate('home')}
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Back to Portfolio</span>
+          </button>
+
+          <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-6 sm:p-8 space-y-5">
+            <div className="space-y-2">
+              <div className="inline-flex items-center gap-2 text-xs font-medium text-amber-700 dark:text-amber-400">
+                <ShieldAlert className="w-4 h-4" />
+                <span>Access Restricted</span>
               </div>
-
-              {setupRequired && (
-                <div className="space-y-1.5">
-                  <label
-                    htmlFor="owner-password-confirm"
-                    className="block text-xs font-semibold text-zinc-900 dark:text-zinc-100"
-                  >
-                    Confirm Password
-                  </label>
-                  <input
-                    id="owner-password-confirm"
-                    type="password"
-                    autoComplete="new-password"
-                    value={confirmPasswordInput}
-                    onChange={(e) => setConfirmPasswordInput(e.target.value)}
-                    className={inputClassName}
-                    placeholder="Repeat password"
-                  />
-                </div>
-              )}
-
-              {authError && (
-                <p className="text-xs font-medium text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded-lg px-3 py-2">
-                  {authError}
-                </p>
-              )}
-
-              <button
-                type="submit"
-                disabled={authLoading}
-                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white dark:text-zinc-950 bg-zinc-950 dark:bg-zinc-100 hover:bg-zinc-800 dark:hover:bg-white disabled:opacity-60 rounded-lg transition-colors"
-              >
-                <Lock className="w-4 h-4" />
-                <span>
-                  {authLoading
-                    ? 'Verifying...'
-                    : setupRequired
-                      ? 'Save Owner Password & Enter'
-                      : 'Sign In'}
+              <h1 className="font-display text-2xl font-bold tracking-tight text-zinc-950 dark:text-zinc-50">
+                Owner permission required
+              </h1>
+              <p className="text-sm text-zinc-600 dark:text-zinc-300 leading-relaxed">
+                Signed in as{' '}
+                <span className="font-mono text-xs text-zinc-900 dark:text-zinc-100">
+                  {userEmail || 'this Google account'}
                 </span>
-              </button>
-            </form>
+                , which does not hold owner permissions for editing portfolio content.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleSignOutClick}
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-zinc-900 dark:text-zinc-100 bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 rounded-lg transition-colors"
+            >
+              <LogOut className="w-4 h-4" />
+              <span>Sign Out</span>
+            </button>
           </div>
         </div>
       </section>
@@ -542,7 +541,11 @@ export function OwnerPage({
               Manage CV &amp; Portfolio Content
             </h1>
             <p className="text-sm text-zinc-600 dark:text-zinc-300">
-              Changes saved here update what employers see across Home and CV.
+              Signed in as{' '}
+              <span className="font-mono text-xs text-zinc-900 dark:text-zinc-100">
+                {userEmail || 'Owner'}
+              </span>
+              . Updates appear across Home and the read-only CV showcase.
             </p>
           </div>
 
@@ -553,11 +556,11 @@ export function OwnerPage({
               className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-zinc-800 dark:text-zinc-200 bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 border border-zinc-200 dark:border-zinc-800 rounded-lg transition-colors"
             >
               <FileText className="w-3.5 h-3.5" />
-              <span>View Public CV</span>
+              <span>View CV Showcase</span>
             </button>
             <button
               type="button"
-              onClick={onSignOut}
+              onClick={handleSignOutClick}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:text-zinc-950 dark:hover:text-white bg-white dark:bg-zinc-900 hover:bg-zinc-100 dark:hover:bg-zinc-800 border border-zinc-200 dark:border-zinc-800 rounded-lg transition-colors"
             >
               <LogOut className="w-3.5 h-3.5" />
@@ -577,8 +580,8 @@ export function OwnerPage({
                 </h2>
               </div>
               <p className="text-xs text-zinc-600 dark:text-zinc-400">
-                Upload a PDF up to {formatFileSize(MAX_CV_PDF_BYTES)}. Stored securely on the
-                server and served at <span className="font-mono">/api/cv.pdf</span>.
+                Upload a PDF up to {formatFileSize(MAX_CV_PDF_BYTES)} to enable full PDF inspection
+                and downloads on the CV page.
               </p>
             </div>
 
@@ -638,7 +641,7 @@ export function OwnerPage({
             </div>
           ) : (
             <p className="text-xs text-zinc-500 dark:text-zinc-400">
-              No PDF is published yet. Upload your CV PDF above to enable visitor preview and
+              No PDF is published yet. Upload your CV PDF above to enable visitor PDF viewing and
               downloads.
             </p>
           )}

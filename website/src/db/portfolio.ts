@@ -1,0 +1,294 @@
+import { desc, eq } from 'drizzle-orm';
+import { db } from './index.ts';
+import { cvDocuments, metricSnapshots, portfolioProfiles } from './schema.ts';
+import {
+  PORTFOLIO_PROFILE,
+  isSafeHttpUrl,
+} from '../utils/cvProfile.ts';
+import type {
+  CuratedGithubRepo,
+  CvProfileState,
+  UploadedPdfMeta,
+} from '../utils/cvProfile.ts';
+
+const PROFILE_SLUG = 'main';
+const CV_SLUG = 'active';
+
+export interface StoredPdfDocument {
+  meta: UploadedPdfMeta;
+  buffer: Buffer;
+}
+
+export interface PersistedMetricSnapshot {
+  cpuPercent: number;
+  memoryUsedMb: number;
+  memoryTotalMb: number;
+  httpRequestsTotal: number;
+  httpErrorsTotal: number;
+  avgLatencyMs: number;
+  uptimeSeconds: number;
+  recordedAt: string;
+}
+
+function parseReposJson(raw: string): CuratedGithubRepo[] {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return PORTFOLIO_PROFILE.repos;
+    return parsed
+      .filter((item): item is CuratedGithubRepo => Boolean(item && typeof item === 'object'))
+      .slice(0, 12)
+      .flatMap((item, index) => {
+        if (
+          typeof item.label !== 'string' ||
+          typeof item.url !== 'string' ||
+          !isSafeHttpUrl(item.url)
+        ) {
+          return [];
+        }
+        return [
+          {
+            id:
+              typeof item.id === 'string' && item.id.trim()
+                ? item.id.trim().slice(0, 80)
+                : `repo-${index + 1}`,
+            label: item.label.trim().slice(0, 120),
+            url: item.url.trim(),
+            description:
+              typeof item.description === 'string' && item.description.trim()
+                ? item.description.trim().slice(0, 280)
+                : 'Selected GitHub repository',
+          },
+        ];
+      });
+  } catch {
+    return PORTFOLIO_PROFILE.repos;
+  }
+}
+
+export async function getPortfolioProfileRecord(): Promise<{
+  profile: CvProfileState;
+  ownerUid: string | null;
+}> {
+  try {
+    const rows = await db
+      .select()
+      .from(portfolioProfiles)
+      .where(eq(portfolioProfiles.slug, PROFILE_SLUG))
+      .limit(1);
+
+    const row = rows[0];
+    if (!row) {
+      return { profile: PORTFOLIO_PROFILE, ownerUid: null };
+    }
+
+    return {
+      ownerUid: row.ownerUid || null,
+      profile: {
+        fullName: row.fullName,
+        headline: row.headline,
+        location: row.location,
+        availability: row.availability,
+        introBio: row.introBio,
+        linkedinUrl: isSafeHttpUrl(row.linkedinUrl)
+          ? row.linkedinUrl
+          : PORTFOLIO_PROFILE.linkedinUrl,
+        repos: parseReposJson(row.reposJson),
+      },
+    };
+  } catch (error) {
+    console.error('Database query failed while loading portfolio profile:', error);
+    throw new Error('Failed to load portfolio profile.', { cause: error });
+  }
+}
+
+export async function savePortfolioProfileRecord(
+  ownerUid: string,
+  profile: CvProfileState
+): Promise<CvProfileState> {
+  try {
+    const reposJson = JSON.stringify(profile.repos);
+    await db
+      .insert(portfolioProfiles)
+      .values({
+        slug: PROFILE_SLUG,
+        ownerUid,
+        fullName: profile.fullName,
+        headline: profile.headline,
+        location: profile.location,
+        availability: profile.availability,
+        introBio: profile.introBio,
+        linkedinUrl: profile.linkedinUrl,
+        reposJson,
+        updatedAt: new Date(),
+      })
+      .onConflictDoUpdate({
+        target: portfolioProfiles.slug,
+        set: {
+          ownerUid,
+          fullName: profile.fullName,
+          headline: profile.headline,
+          location: profile.location,
+          availability: profile.availability,
+          introBio: profile.introBio,
+          linkedinUrl: profile.linkedinUrl,
+          reposJson,
+          updatedAt: new Date(),
+        },
+      });
+
+    return profile;
+  } catch (error) {
+    console.error('Database mutation failed while saving portfolio profile:', error);
+    throw new Error('Failed to save portfolio profile.', { cause: error });
+  }
+}
+
+export async function getActiveCvMeta(): Promise<UploadedPdfMeta | null> {
+  try {
+    const rows = await db
+      .select({
+        fileName: cvDocuments.fileName,
+        sizeBytes: cvDocuments.sizeBytes,
+        uploadedAt: cvDocuments.uploadedAt,
+      })
+      .from(cvDocuments)
+      .where(eq(cvDocuments.slug, CV_SLUG))
+      .limit(1);
+
+    const row = rows[0];
+    if (!row) return null;
+    return {
+      fileName: row.fileName,
+      sizeBytes: row.sizeBytes,
+      uploadedAt: row.uploadedAt.toISOString(),
+    };
+  } catch (error) {
+    console.error('Database query failed while checking CV metadata:', error);
+    throw new Error('Failed to load CV metadata.', { cause: error });
+  }
+}
+
+export async function getActiveCvDocument(): Promise<StoredPdfDocument | null> {
+  try {
+    const rows = await db
+      .select()
+      .from(cvDocuments)
+      .where(eq(cvDocuments.slug, CV_SLUG))
+      .limit(1);
+
+    const row = rows[0];
+    if (!row) return null;
+
+    return {
+      meta: {
+        fileName: row.fileName,
+        sizeBytes: row.sizeBytes,
+        uploadedAt: row.uploadedAt.toISOString(),
+      },
+      buffer: Buffer.from(row.contentBase64, 'base64'),
+    };
+  } catch (error) {
+    console.error('Database query failed while loading CV document:', error);
+    throw new Error('Failed to load CV PDF document.', { cause: error });
+  }
+}
+
+export async function saveActiveCvDocument(input: {
+  ownerUid: string;
+  fileName: string;
+  sizeBytes: number;
+  contentBase64: string;
+}): Promise<UploadedPdfMeta> {
+  try {
+    const now = new Date();
+    const rows = await db
+      .insert(cvDocuments)
+      .values({
+        slug: CV_SLUG,
+        ownerUid: input.ownerUid,
+        fileName: input.fileName,
+        sizeBytes: input.sizeBytes,
+        contentBase64: input.contentBase64,
+        uploadedAt: now,
+      })
+      .onConflictDoUpdate({
+        target: cvDocuments.slug,
+        set: {
+          ownerUid: input.ownerUid,
+          fileName: input.fileName,
+          sizeBytes: input.sizeBytes,
+          contentBase64: input.contentBase64,
+          uploadedAt: now,
+        },
+      })
+      .returning({
+        fileName: cvDocuments.fileName,
+        sizeBytes: cvDocuments.sizeBytes,
+        uploadedAt: cvDocuments.uploadedAt,
+      });
+
+    const saved = rows[0];
+    return {
+      fileName: saved.fileName,
+      sizeBytes: saved.sizeBytes,
+      uploadedAt: saved.uploadedAt.toISOString(),
+    };
+  } catch (error) {
+    console.error('Database mutation failed while storing CV PDF:', error);
+    throw new Error('Failed to store CV PDF.', { cause: error });
+  }
+}
+
+export async function deleteActiveCvDocument(): Promise<void> {
+  try {
+    await db.delete(cvDocuments).where(eq(cvDocuments.slug, CV_SLUG));
+  } catch (error) {
+    console.error('Database mutation failed while deleting CV PDF:', error);
+    throw new Error('Failed to remove CV PDF.', { cause: error });
+  }
+}
+
+export async function recordMetricSnapshot(
+  snapshot: Omit<PersistedMetricSnapshot, 'recordedAt'>
+): Promise<void> {
+  try {
+    await db.insert(metricSnapshots).values({
+      cpuPercent: snapshot.cpuPercent,
+      memoryUsedMb: snapshot.memoryUsedMb,
+      memoryTotalMb: snapshot.memoryTotalMb,
+      httpRequestsTotal: snapshot.httpRequestsTotal,
+      httpErrorsTotal: snapshot.httpErrorsTotal,
+      avgLatencyMs: snapshot.avgLatencyMs,
+      uptimeSeconds: snapshot.uptimeSeconds,
+    });
+  } catch (error) {
+    console.error('Database insert failed while recording metric snapshot:', error);
+    throw new Error('Failed to persist metric snapshot.', { cause: error });
+  }
+}
+
+export async function getRecentMetricSnapshots(
+  limitCount = 24
+): Promise<PersistedMetricSnapshot[]> {
+  try {
+    const rows = await db
+      .select()
+      .from(metricSnapshots)
+      .orderBy(desc(metricSnapshots.recordedAt))
+      .limit(limitCount);
+
+    return rows.reverse().map((row) => ({
+      cpuPercent: row.cpuPercent,
+      memoryUsedMb: row.memoryUsedMb,
+      memoryTotalMb: row.memoryTotalMb,
+      httpRequestsTotal: row.httpRequestsTotal,
+      httpErrorsTotal: row.httpErrorsTotal,
+      avgLatencyMs: row.avgLatencyMs,
+      uptimeSeconds: row.uptimeSeconds,
+      recordedAt: row.recordedAt.toISOString(),
+    }));
+  } catch (error) {
+    console.error('Database query failed while reading metric history:', error);
+    throw new Error('Failed to load metric history.', { cause: error });
+  }
+}

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ExternalLink, Menu, X } from 'lucide-react';
 
-export type PortfolioPage = 'home' | 'cv' | 'stack';
+export type PortfolioPage = 'home' | 'cv' | 'stack' | 'observability';
 
 interface TopBarProps {
   brandName: string;
@@ -14,6 +14,7 @@ const NAV_ITEMS: Array<{ id: PortfolioPage; label: string }> = [
   { id: 'home', label: 'Home' },
   { id: 'cv', label: 'CV' },
   { id: 'stack', label: 'Tech Stack' },
+  { id: 'observability', label: 'Observability' },
 ];
 
 export function TopBar({ brandName, activePage, linkedinUrl, onNavigate }: TopBarProps) {
@@ -42,7 +43,7 @@ export function TopBar({ brandName, activePage, linkedinUrl, onNavigate }: TopBa
         {/* Zone 2: Clean single-line page navigation */}
         <nav
           aria-label="Primary"
-          className="hidden md:flex items-center gap-8 text-sm font-medium"
+          className="hidden md:flex items-center gap-7 text-sm font-medium"
         >
           {NAV_ITEMS.map((item) => {
             const isActive = activePage === item.id;
