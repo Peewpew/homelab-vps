@@ -1,0 +1,9 @@
+# infra/homelab-apt-upgrade.service
+[Unit]
+Description=Weekly unattended APT upgrade for Homelab VPS
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/homelab-vps/scripts/weekly-apt-upgrade.sh

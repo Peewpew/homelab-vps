@@ -1,0 +1,11 @@
+# infra/homelab-apt-upgrade.timer
+[Unit]
+Description=Run Homelab VPS weekly APT upgrade every Sunday
+
+[Timer]
+OnCalendar=Sun *-*-* 04:00:00
+RandomizedDelaySec=15m
+Persistent=true
+
+[Install]
+WantedBy=timers.target
