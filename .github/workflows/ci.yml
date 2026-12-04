@@ -46,3 +46,16 @@ jobs:
           if compgen -G "scripts/*.sh" > /dev/null; then
             bash -n scripts/*.sh
           fi
+
+  deploy:
+    needs: [website, scripts]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy to VPS over SSH
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          script: /usr/local/bin/deploy-homelab.sh
