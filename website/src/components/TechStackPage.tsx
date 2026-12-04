@@ -63,33 +63,35 @@ function TechStackCard({ module }: { module: TechStackModule }) {
         <div className="pt-4 border-t border-zinc-200 dark:border-zinc-800 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
-              What it can do
+              Real config from this setup
             </span>
-            <div
-              role="tablist"
-              aria-label={`${module.name} practical examples`}
-              className="inline-flex items-center gap-1 p-1 bg-zinc-100 dark:bg-zinc-800 rounded-lg border border-zinc-200 dark:border-zinc-700"
-            >
-              {module.examples.map((ex) => {
-                const selected = ex.id === activeExample.id;
-                return (
-                  <button
-                    key={ex.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={selected}
-                    onClick={() => setActiveExampleId(ex.id)}
-                    className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                      selected
-                        ? 'bg-white dark:bg-zinc-950 text-zinc-950 dark:text-zinc-50 shadow-xs'
-                        : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100'
-                    }`}
-                  >
-                    {ex.label}
-                  </button>
-                );
-              })}
-            </div>
+            {module.examples.length > 1 && (
+              <div
+                role="tablist"
+                aria-label={`${module.name} practical examples`}
+                className="inline-flex items-center gap-1 p-1 bg-zinc-100 dark:bg-zinc-800 rounded-lg border border-zinc-200 dark:border-zinc-700"
+              >
+                {module.examples.map((ex) => {
+                  const selected = ex.id === activeExample.id;
+                  return (
+                    <button
+                      key={ex.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={selected}
+                      onClick={() => setActiveExampleId(ex.id)}
+                      className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                        selected
+                          ? 'bg-white dark:bg-zinc-950 text-zinc-950 dark:text-zinc-50 shadow-xs'
+                          : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-100'
+                      }`}
+                    >
+                      {ex.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           <CodeBlock
@@ -99,7 +101,7 @@ function TechStackCard({ module }: { module: TechStackModule }) {
           />
 
           <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
-            <span className="font-semibold text-zinc-900 dark:text-zinc-200">Result:</span>{' '}
+            <span className="font-semibold text-zinc-900 dark:text-zinc-200">What it does:</span>{' '}
             {activeExample.outcome}
           </p>
         </div>
@@ -122,11 +124,11 @@ export function TechStackPage() {
               Education &amp; Practical Tooling
             </p>
             <h1 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-zinc-950 dark:text-zinc-50 [text-wrap:balance]">
-              Tech stack &amp; what I can build with it
+              Tech stack &amp; homelab workflow
             </h1>
             <p className="text-sm sm:text-base text-zinc-600 dark:text-zinc-300">
-              Core tools from my DevOps studies and homelab — grouped into five practical areas
-              with small real-world examples.
+              Tools from my DevOps studies and VPS setup — grouped into five areas with simple,
+              real configs from this project.
             </p>
           </div>
 

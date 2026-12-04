@@ -98,7 +98,7 @@ export function HomePage({ profile, theme, onToggleTheme, onNavigate }: HomePage
                 Docker &amp; Compose
               </p>
               <p className="text-xs text-zinc-600 dark:text-zinc-400">
-                Multi-stage builds &amp; isolated stacks
+                App &amp; Postgres stacks
               </p>
             </div>
             <div className="space-y-1">
