@@ -17,8 +17,8 @@ export function HomePage({ profile, theme, onToggleTheme, onNavigate }: HomePage
       {/* Hero Introduction */}
       <section className="border-b border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900/40">
         <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-12 lg:py-20">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-stretch">
-            <div className="lg:col-span-6 flex flex-col justify-between gap-8">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
+            <div className="lg:col-span-7 flex flex-col justify-between gap-8">
               <div className="space-y-5">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium text-zinc-500 dark:text-zinc-400">
@@ -78,13 +78,13 @@ export function HomePage({ profile, theme, onToggleTheme, onNavigate }: HomePage
               </div>
             </div>
 
-            <div className="lg:col-span-6">
-              <div className="h-full min-h-[280px] sm:min-h-[340px] rounded-2xl overflow-hidden border border-zinc-200 dark:border-zinc-800 bg-zinc-100 dark:bg-zinc-900">
+            <div className="lg:col-span-5 flex justify-center lg:justify-end">
+              <div className="w-full max-w-[440px] aspect-square rounded-2xl overflow-hidden border border-zinc-200 dark:border-zinc-800 bg-zinc-100 dark:bg-zinc-900">
                 <ResilientImage
                   src={HERO_WORKSPACE_IMAGE}
-                  alt="Developer workstation running code editor and terminal beside a bright window"
+                  alt={`Portrait of ${profile.fullName} — ${profile.headline}`}
                   fallbackTitle={`${profile.fullName} — ${profile.headline}`}
-                  className="w-full h-full object-cover"
+                  className="w-full h-full object-cover object-top"
                 />
               </div>
             </div>

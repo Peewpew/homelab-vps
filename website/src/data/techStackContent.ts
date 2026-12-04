@@ -26,7 +26,7 @@ export interface TechStackModule {
   examples: TechExample[];
 }
 
-export const HERO_WORKSPACE_IMAGE = '/src/assets/images/infra_pipeline_deploy_1795529633877.jpg';
+export const HERO_WORKSPACE_IMAGE = '/src/assets/images/profile_portrait.jpg';
 
 export const CV_MOCK_DATA = {
   education: [
