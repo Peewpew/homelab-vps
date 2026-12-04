@@ -1,0 +1,26 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*vault-pass*
+
+# Dependencies & build output
+node_modules/
+dist/
+build/
+coverage/
+
+# Runtime & local state
+data/
+backups/
+*.log
+*.pid
+
+# Tooling & OS files
+.aistudio/
+.playwright-cli/
+.DS_Store
+Thumbs.db
+*.retry
