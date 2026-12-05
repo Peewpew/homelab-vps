@@ -1,11 +1,18 @@
+import crypto from 'node:crypto';
 import os from 'node:os';
-import type { PersistedMetricSnapshot } from '../db/portfolio.ts';
+import { monitorEventLoopDelay } from 'node:perf_hooks';
+import type { PersistedMetricSnapshot, VisitorStatsSummary } from '../db/portfolio.ts';
 import { isSafeHttpUrl } from './cvProfile.ts';
 
 export interface RouteCounter {
   route: string;
   method: string;
   statusGroup: string;
+  count: number;
+}
+
+export interface LatencyBucketCount {
+  label: string;
   count: number;
 }
 
@@ -41,26 +48,77 @@ export interface ObservabilitySnapshot {
     memoryTotalMb: number;
     memoryPercent: number;
     heapUsedMb: number;
+    rssMb: number;
+    eventLoopLagMs: number;
     httpRequestsTotal: number;
     httpErrorsTotal: number;
+    cvViewsTotal: number;
     avgLatencyMs: number;
     p95LatencyMs: number;
     uptimeSeconds: number;
   };
+  visitors: VisitorStatsSummary;
+  runtimeInfo: {
+    nodeVersion: string;
+    platform: string;
+    arch: string;
+  };
+  latencyDistribution: LatencyBucketCount[];
   series: ObservabilitySeriesPoint[];
   targets: PrometheusTargetSummary[];
   routeBreakdown: RouteCounter[];
 }
 
 const LATENCY_BUCKETS_MS = [5, 10, 25, 50, 100, 250, 500, 1000];
+const BOT_UA_PATTERN =
+  /prometheus|kube-probe|googlehc|uptimerobot|pingdom|googlebot|bingbot|yandexbot|baiduspider|duckduckbot|slurp|ahrefsbot|semrushbot|mj12bot|dotbot/i;
+
+const eventLoopMonitor = monitorEventLoopDelay({ resolution: 20 });
+eventLoopMonitor.enable();
+
 const recentLatenciesMs: number[] = [];
 const routeCounters = new Map<string, RouteCounter>();
 let totalHttpRequests = 0;
 let totalHttpErrors = 0;
+let totalCvViews = 0;
+let cachedVisitorsToday = 0;
+let cachedVisitors7d = 0;
 let sumLatencyMs = 0;
 let lastCpuUsage = process.cpuUsage();
 let lastCpuTimestampNs = process.hrtime.bigint();
 let cachedCpuPercent = 0;
+
+export function getUtcDayKey(date = new Date()): string {
+  return date.toISOString().slice(0, 10);
+}
+
+export function isLikelyHumanUserAgent(userAgent: string): boolean {
+  const normalized = userAgent.trim();
+  if (!normalized) return false;
+  return !BOT_UA_PATTERN.test(normalized);
+}
+
+export function computeDailyVisitorHash(input: {
+  dayKey: string;
+  ip: string;
+  userAgent: string;
+  salt: string;
+}): string {
+  return crypto
+    .createHmac('sha256', input.salt)
+    .update(`${input.dayKey}|${input.ip}|${input.userAgent}`)
+    .digest('hex')
+    .slice(0, 24);
+}
+
+export function recordCvPdfView(): void {
+  totalCvViews += 1;
+}
+
+export function updateVisitorMetricCache(stats: Pick<VisitorStatsSummary, 'todayUnique' | 'last7dUnique'>): void {
+  cachedVisitorsToday = Math.max(0, stats.todayUnique);
+  cachedVisitors7d = Math.max(0, stats.last7dUnique);
+}
 
 export function recordHttpMetric(input: {
   method: string;
@@ -116,6 +174,11 @@ export function getRuntimeSummary() {
   const usedMb = Math.max(1, totalMb - freeMb);
   const memoryPercent = Math.min(100, Math.round((usedMb / totalMb) * 1000) / 10);
   const heapUsedMb = Math.round((mem.heapUsed / (1024 * 1024)) * 10) / 10;
+  const rssMb = Math.round((mem.rss / (1024 * 1024)) * 10) / 10;
+  const rawLagNs = eventLoopMonitor.percentile(95);
+  const eventLoopLagMs = Number.isFinite(rawLagNs)
+    ? Math.max(0, Math.round((rawLagNs / 1e6) * 10) / 10)
+    : 0;
   const cpuPercent = sampleCpuPercent();
   const loadAvg1m = Math.round((os.loadavg()[0] ?? 0) * 100) / 100;
   const uptimeSeconds = Math.round(process.uptime());
@@ -137,14 +200,35 @@ export function getRuntimeSummary() {
     memoryTotalMb: totalMb,
     memoryPercent,
     heapUsedMb,
+    rssMb,
+    eventLoopLagMs,
     rssBytes: mem.rss,
     heapUsedBytes: mem.heapUsed,
     httpRequestsTotal: totalHttpRequests,
     httpErrorsTotal: totalHttpErrors,
+    cvViewsTotal: totalCvViews,
     avgLatencyMs,
     p95LatencyMs,
     uptimeSeconds,
   };
+}
+
+function buildLatencyDistribution(): LatencyBucketCount[] {
+  const buckets = [
+    { label: '<= 10 ms', max: 10, min: 0 },
+    { label: '11-25 ms', max: 25, min: 10 },
+    { label: '26-50 ms', max: 50, min: 25 },
+    { label: '51-100 ms', max: 100, min: 50 },
+    { label: '101-250 ms', max: 250, min: 100 },
+    { label: '> 250 ms', max: Number.POSITIVE_INFINITY, min: 250 },
+  ];
+
+  return buckets.map((bucket) => ({
+    label: bucket.label,
+    count: recentLatenciesMs.filter((val) =>
+      bucket.min === 0 ? val <= bucket.max : val > bucket.min && val <= bucket.max
+    ).length,
+  }));
 }
 
 export function formatPrometheusMetrics(): string {
@@ -162,6 +246,10 @@ export function formatPrometheusMetrics(): string {
     '# TYPE portfolio_process_heap_used_bytes gauge',
     `portfolio_process_heap_used_bytes ${runtime.heapUsedBytes}`,
     '',
+    '# HELP portfolio_nodejs_eventloop_lag_p95_ms Node.js event loop p95 lag in milliseconds.',
+    '# TYPE portfolio_nodejs_eventloop_lag_p95_ms gauge',
+    `portfolio_nodejs_eventloop_lag_p95_ms ${runtime.eventLoopLagMs}`,
+    '',
     '# HELP portfolio_host_cpu_percent Host CPU utilization percentage.',
     '# TYPE portfolio_host_cpu_percent gauge',
     `portfolio_host_cpu_percent ${runtime.cpuPercent}`,
@@ -177,6 +265,18 @@ export function formatPrometheusMetrics(): string {
     '# HELP portfolio_host_memory_total_bytes Total host memory in bytes.',
     '# TYPE portfolio_host_memory_total_bytes gauge',
     `portfolio_host_memory_total_bytes ${runtime.memoryTotalMb * 1024 * 1024}`,
+    '',
+    '# HELP portfolio_unique_visitors_today Unique daily visitors recorded today (UTC, salted hash).',
+    '# TYPE portfolio_unique_visitors_today gauge',
+    `portfolio_unique_visitors_today ${cachedVisitorsToday}`,
+    '',
+    '# HELP portfolio_unique_visitors_7d Unique daily visitor sessions summed over the last 7 UTC days.',
+    '# TYPE portfolio_unique_visitors_7d gauge',
+    `portfolio_unique_visitors_7d ${cachedVisitors7d}`,
+    '',
+    '# HELP portfolio_cv_pdf_views_total Total CV PDF opens and downloads served.',
+    '# TYPE portfolio_cv_pdf_views_total counter',
+    `portfolio_cv_pdf_views_total ${runtime.cvViewsTotal}`,
     '',
     '# HELP portfolio_http_requests_total Total HTTP requests handled by route and status group.',
     '# TYPE portfolio_http_requests_total counter',
@@ -260,7 +360,8 @@ async function fetchPrometheusTargets(baseUrl: string): Promise<PrometheusTarget
 }
 
 export async function buildObservabilitySnapshot(
-  persistedHistory: PersistedMetricSnapshot[]
+  persistedHistory: PersistedMetricSnapshot[],
+  visitorStats?: VisitorStatsSummary
 ): Promise<ObservabilitySnapshot> {
   const runtime = getRuntimeSummary();
   const promUrlRaw = process.env.PROMETHEUS_URL?.trim() || '';
@@ -334,6 +435,13 @@ export async function buildObservabilitySnapshot(
     .sort((a, b) => b.count - a.count)
     .slice(0, 8);
 
+  const fallbackVisitors: VisitorStatsSummary = visitorStats ?? {
+    todayUnique: cachedVisitorsToday,
+    last7dUnique: cachedVisitors7d,
+    dailySeries: [{ day: getUtcDayKey(), uniqueCount: cachedVisitorsToday }],
+  };
+  updateVisitorMetricCache(fallbackVisitors);
+
   return {
     source: prometheusReachable ? 'prometheus' : 'runtime',
     prometheusConfigured: Boolean(promUrl),
@@ -351,12 +459,22 @@ export async function buildObservabilitySnapshot(
       memoryTotalMb: runtime.memoryTotalMb,
       memoryPercent: runtime.memoryPercent,
       heapUsedMb: runtime.heapUsedMb,
+      rssMb: runtime.rssMb,
+      eventLoopLagMs: runtime.eventLoopLagMs,
       httpRequestsTotal: runtime.httpRequestsTotal,
       httpErrorsTotal: runtime.httpErrorsTotal,
+      cvViewsTotal: runtime.cvViewsTotal,
       avgLatencyMs: runtime.avgLatencyMs,
       p95LatencyMs: runtime.p95LatencyMs,
       uptimeSeconds: runtime.uptimeSeconds,
     },
+    visitors: fallbackVisitors,
+    runtimeInfo: {
+      nodeVersion: process.version,
+      platform: os.platform(),
+      arch: os.arch(),
+    },
+    latencyDistribution: buildLatencyDistribution(),
     series: series.slice(-24),
     targets: remoteTargets && remoteTargets.length > 0 ? remoteTargets : defaultTargets,
     routeBreakdown,

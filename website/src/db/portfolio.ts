@@ -1,6 +1,6 @@
-import { desc, eq } from 'drizzle-orm';
+import { count, desc, eq, gte, lt } from 'drizzle-orm';
 import { db } from './index.ts';
-import { cvDocuments, metricSnapshots, portfolioProfiles } from './schema.ts';
+import { cvDocuments, dailyVisitors, metricSnapshots, portfolioProfiles } from './schema.ts';
 import {
   PORTFOLIO_PROFILE,
   isSafeHttpUrl,
@@ -346,5 +346,97 @@ export async function getRecentMetricSnapshots(
   } catch (error) {
     console.error('Database query failed while reading metric history:', error);
     throw new Error('Failed to load metric history.', { cause: error });
+  }
+}
+
+export interface VisitorStatsSummary {
+  todayUnique: number;
+  last7dUnique: number;
+  dailySeries: Array<{ day: string; uniqueCount: number }>;
+}
+
+let lastVisitorPruneDay = '';
+
+function shiftUtcDays(baseDate: Date, deltaDays: number): string {
+  const shifted = new Date(
+    Date.UTC(baseDate.getUTCFullYear(), baseDate.getUTCMonth(), baseDate.getUTCDate() + deltaDays)
+  );
+  return shifted.toISOString().slice(0, 10);
+}
+
+export async function recordDailyVisitorHit(
+  dayKey: string,
+  visitorHash: string
+): Promise<void> {
+  try {
+    const now = new Date();
+    await withTransientDbRetry(() =>
+      db
+        .insert(dailyVisitors)
+        .values({
+          dayKey,
+          visitorHash,
+          firstSeenAt: now,
+          lastSeenAt: now,
+        })
+        .onConflictDoUpdate({
+          target: [dailyVisitors.dayKey, dailyVisitors.visitorHash],
+          set: {
+            lastSeenAt: now,
+          },
+        })
+    );
+
+    if (lastVisitorPruneDay !== dayKey) {
+      lastVisitorPruneDay = dayKey;
+      const cutoffDay = shiftUtcDays(now, -30);
+      await db.delete(dailyVisitors).where(lt(dailyVisitors.dayKey, cutoffDay));
+    }
+  } catch (error) {
+    console.error('Database mutation failed while recording visitor hit:', error);
+    throw new Error('Failed to record visitor hit.', { cause: error });
+  }
+}
+
+export async function getDailyVisitorStats(days = 7): Promise<VisitorStatsSummary> {
+  const safeDays = Math.min(Math.max(days, 1), 30);
+  const now = new Date();
+  const todayKey = shiftUtcDays(now, 0);
+  const startDayKey = shiftUtcDays(now, -(safeDays - 1));
+
+  try {
+    const rows = await withTransientDbRetry(() =>
+      db
+        .select({
+          dayKey: dailyVisitors.dayKey,
+          total: count(),
+        })
+        .from(dailyVisitors)
+        .where(gte(dailyVisitors.dayKey, startDayKey))
+        .groupBy(dailyVisitors.dayKey)
+    );
+
+    const countsByDay = new Map<string, number>();
+    for (const row of rows) {
+      countsByDay.set(row.dayKey, Number(row.total) || 0);
+    }
+
+    const dailySeries: Array<{ day: string; uniqueCount: number }> = [];
+    let last7dUnique = 0;
+    for (let offset = safeDays - 1; offset >= 0; offset -= 1) {
+      const day = shiftUtcDays(now, -offset);
+      const uniqueCount = countsByDay.get(day) ?? 0;
+      dailySeries.push({ day, uniqueCount });
+      last7dUnique += uniqueCount;
+    }
+
+    return {
+      todayUnique: countsByDay.get(todayKey) ?? 0,
+      last7dUnique,
+      dailySeries,
+    };
+  } catch (error) {
+    console.error('Database query failed while reading visitor metrics:', error);
+    throw new Error('Failed to load visitor metrics.', { cause: error });
   }
 }

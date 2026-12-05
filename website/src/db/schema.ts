@@ -1,4 +1,4 @@
-import { integer, pgTable, serial, text, timestamp } from 'drizzle-orm/pg-core';
+import { integer, pgTable, serial, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
 
 export const users = pgTable('users', {
   id: serial('id').primaryKey(),
@@ -42,3 +42,15 @@ export const metricSnapshots = pgTable('metric_snapshots', {
   uptimeSeconds: integer('uptime_seconds').notNull(),
   recordedAt: timestamp('recorded_at').defaultNow().notNull(),
 });
+
+export const dailyVisitors = pgTable(
+  'daily_visitors',
+  {
+    id: serial('id').primaryKey(),
+    dayKey: text('day_key').notNull(),
+    visitorHash: text('visitor_hash').notNull(),
+    firstSeenAt: timestamp('first_seen_at').defaultNow().notNull(),
+    lastSeenAt: timestamp('last_seen_at').defaultNow().notNull(),
+  },
+  (table) => [uniqueIndex('daily_visitors_day_hash_idx').on(table.dayKey, table.visitorHash)]
+);

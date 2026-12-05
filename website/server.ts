@@ -1,432 +1,482 @@
-import 'dotenv/config';
 import crypto from 'node:crypto';
-import http from 'node:http';
-import path from 'node:path';
-import express from 'express';
-import type { Request, Response } from 'express';
-import {
-  deleteActiveCvDocument,
-  getActiveCvDocument,
-  getActiveCvMeta,
-  getPortfolioProfileRecord,
-  getRecentMetricSnapshots,
-  recordMetricSnapshot,
-  saveActiveCvDocument,
-  savePortfolioProfileRecord,
-} from './src/db/portfolio.ts';
-import { adminAuth } from './src/lib/firebase-admin.ts';
-import {
-  type AuthRequest,
-  extractBearerToken,
-  isAuthorizedOwner,
-  requireAuth,
-  requireOwner,
-} from './src/middleware/auth.ts';
-import {
-  MAX_CV_PDF_BYTES,
-  PORTFOLIO_PROFILE,
-  isPdfMagicHeader,
-  isSafeHttpUrl,
-  normalizeLinkedinUrl,
-  parseGithubRepoInput,
-  validateIntroFields,
-  validatePdfFileMeta,
-} from './src/utils/cvProfile.ts';
-import type {
-  CuratedGithubRepo,
-  CvProfileState,
-} from './src/utils/cvProfile.ts';
-import {
-  buildObservabilitySnapshot,
-  formatPrometheusMetrics,
-  getRuntimeSummary,
-  recordHttpMetric,
-} from './src/utils/observability.ts';
+import os from 'node:os';
+import { monitorEventLoopDelay } from 'node:perf_hooks';
+import type { PersistedMetricSnapshot, VisitorStatsSummary } from '../db/portfolio.ts';
+import { isSafeHttpUrl } from './cvProfile.ts';
 
-const PORT = Number(process.env.PORT) || 3000;
-const HOST = process.env.HOST?.trim();
-const SNAPSHOT_INTERVAL_MS = 15_000;
-
-let lastSnapshotPersistMs = 0;
-let snapshotPersistInFlight = false;
-
-function sanitizeFilename(rawName: string): string {
-  const base = path.basename(rawName || 'cv.pdf').replace(/[^A-Za-z0-9._-]/g, '_');
-  const trimmed = base.replace(/^\.+/, '');
-  const withName = trimmed || 'cv.pdf';
-  return withName.toLowerCase().endsWith('.pdf') ? withName : `${withName}.pdf`;
+export interface RouteCounter {
+  route: string;
+  method: string;
+  statusGroup: string;
+  count: number;
 }
 
-function normalizeRouteLabel(rawPath: string): string {
-  if (rawPath === '/metrics') return '/metrics';
-  if (rawPath.startsWith('/api/profile')) return '/api/profile';
-  if (rawPath.startsWith('/api/cv.pdf')) return '/api/cv.pdf';
-  if (rawPath.startsWith('/api/cv')) return '/api/cv';
-  if (rawPath.startsWith('/api/observability')) return '/api/observability';
-  if (rawPath.startsWith('/api/auth/status')) return '/api/auth/status';
-  if (rawPath.startsWith('/api/health')) return '/api/health';
-  if (rawPath.startsWith('/api/')) return '/api/other';
-  if (rawPath.startsWith('/assets/') || rawPath.startsWith('/src/')) return '/assets';
-  return '/';
+export interface LatencyBucketCount {
+  label: string;
+  count: number;
 }
 
-function maybePersistRuntimeSnapshot(): void {
-  const now = Date.now();
-  if (snapshotPersistInFlight || now - lastSnapshotPersistMs < SNAPSHOT_INTERVAL_MS) {
-    return;
-  }
-  lastSnapshotPersistMs = now;
-  snapshotPersistInFlight = true;
-
-  const summary = getRuntimeSummary();
-  recordMetricSnapshot({
-    cpuPercent: Math.round(summary.cpuPercent),
-    memoryUsedMb: Math.round(summary.memoryUsedMb),
-    memoryTotalMb: Math.round(summary.memoryTotalMb),
-    httpRequestsTotal: summary.httpRequestsTotal,
-    httpErrorsTotal: summary.httpErrorsTotal,
-    avgLatencyMs: Math.round(summary.avgLatencyMs),
-    uptimeSeconds: Math.round(summary.uptimeSeconds),
-  })
-    .catch(() => {
-      // Metric persistence is non-fatal when DB is cold or unavailable
-    })
-    .finally(() => {
-      snapshotPersistInFlight = false;
-    });
+export interface PrometheusTargetSummary {
+  job: string;
+  instance: string;
+  endpoint: string;
+  health: 'up' | 'down';
+  scrapeInterval: string;
+  lastError: string | null;
 }
 
-async function startServer(): Promise<void> {
-  const app = express();
-  app.disable('x-powered-by');
-  app.use(express.json({ limit: '6mb' }));
+export interface ObservabilitySeriesPoint {
+  timestamp: string;
+  cpuPercent: number;
+  memoryPercent: number;
+  memoryUsedMb: number;
+  requestsTotal: number;
+  avgLatencyMs: number;
+}
 
-  app.use((req, res, next) => {
-    const startNs = process.hrtime.bigint();
-    res.on('finish', () => {
-      const durationMs = Number(process.hrtime.bigint() - startNs) / 1_000_000;
-      const route = normalizeRouteLabel(req.path || '/');
-      if (route !== '/assets') {
-        recordHttpMetric({
-          method: req.method,
-          route,
-          statusCode: res.statusCode,
-          durationMs,
-        });
-      }
-    });
-    next();
-  });
-
-  app.use('/api', (_req, res, next) => {
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Cache-Control', 'no-store');
-    next();
-  });
-
-  app.get('/api/health', (_req, res) => {
-    res.json({ ok: true });
-  });
-
-  app.get('/metrics', (_req, res) => {
-    maybePersistRuntimeSnapshot();
-    res.setHeader('Content-Type', 'text/plain; version=0.0.4; charset=utf-8');
-    res.setHeader('Cache-Control', 'no-store');
-    res.send(formatPrometheusMetrics());
-  });
-
-  app.get('/api/observability', async (_req, res) => {
-    maybePersistRuntimeSnapshot();
-    let history: Awaited<ReturnType<typeof getRecentMetricSnapshots>> = [];
-    try {
-      history = await getRecentMetricSnapshots(24);
-    } catch {
-      // Return live runtime snapshot seamlessly even if history is temporarily empty/unavailable
-    }
-
-    const snapshot = await buildObservabilitySnapshot(history);
-    res.json(snapshot);
-  });
-
-  app.get('/api/profile', async (_req, res) => {
-    try {
-      const [profileRecord, pdfMeta] = await Promise.all([
-        getPortfolioProfileRecord(),
-        getActiveCvMeta(),
-      ]);
-      res.json({
-        profile: profileRecord.profile,
-        pdfMeta,
-      });
-    } catch {
-      res.json({
-        profile: PORTFOLIO_PROFILE,
-        pdfMeta: null,
-      });
-    }
-  });
-
-  app.get('/api/cv.pdf', async (_req, res) => {
-    try {
-      const document = await getActiveCvDocument();
-      if (!document || document.buffer.length <= 0) {
-        res.status(404).json({ error: 'No CV PDF has been published yet.' });
-        return;
-      }
-
-      res.setHeader('Content-Type', 'application/pdf');
-      res.setHeader('Content-Disposition', `inline; filename="${document.meta.fileName}"`);
-      res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.send(document.buffer);
-    } catch {
-      res.status(503).json({ error: 'Unable to retrieve the published CV PDF right now.' });
-    }
-  });
-
-  app.get('/api/auth/status', async (req: Request, res: Response) => {
-    let ownerClaimed = false;
-    try {
-      const record = await getPortfolioProfileRecord();
-      ownerClaimed = Boolean(record.ownerUid);
-    } catch {
-      ownerClaimed = false;
-    }
-
-    const token = extractBearerToken(req);
-    if (!token) {
-      res.json({
-        authenticated: false,
-        isOwner: false,
-        email: null,
-        ownerClaimed,
-      });
-      return;
-    }
-
-    try {
-      const decoded = await adminAuth.verifyIdToken(token);
-      const isOwner = await isAuthorizedOwner(decoded);
-      res.json({
-        authenticated: true,
-        isOwner,
-        email: decoded.email ?? null,
-        ownerClaimed,
-      });
-    } catch {
-      res.json({
-        authenticated: false,
-        isOwner: false,
-        email: null,
-        ownerClaimed,
-      });
-    }
-  });
-
-  app.put('/api/profile', requireAuth, requireOwner, async (req: AuthRequest, res: Response) => {
-    const body = req.body as Partial<CvProfileState>;
-    if (!body || typeof body !== 'object') {
-      res.status(400).json({ error: 'Profile payload is required.' });
-      return;
-    }
-
-    const fullName = typeof body.fullName === 'string' ? body.fullName.trim() : '';
-    const headline = typeof body.headline === 'string' ? body.headline.trim() : '';
-    const location = typeof body.location === 'string' ? body.location.trim() : '';
-    const availability =
-      typeof body.availability === 'string' ? body.availability.trim() : '';
-    const introBio = typeof body.introBio === 'string' ? body.introBio.trim() : '';
-
-    const introValidation = validateIntroFields({ fullName, headline, introBio });
-    if (!introValidation.valid) {
-      const firstError =
-        introValidation.errors.fullName ||
-        introValidation.errors.headline ||
-        introValidation.errors.introBio ||
-        'Invalid profile introduction fields.';
-      res.status(400).json({ error: firstError });
-      return;
-    }
-
-    const linkedinCheck = normalizeLinkedinUrl(
-      typeof body.linkedinUrl === 'string' ? body.linkedinUrl : ''
-    );
-    if (!linkedinCheck.valid || !linkedinCheck.url) {
-      res.status(400).json({ error: linkedinCheck.error || 'Invalid LinkedIn URL.' });
-      return;
-    }
-
-    if (!Array.isArray(body.repos)) {
-      res.status(400).json({ error: 'Repositories list must be an array.' });
-      return;
-    }
-
-    const validatedRepos: CuratedGithubRepo[] = [];
-    for (let index = 0; index < Math.min(body.repos.length, 12); index += 1) {
-      const item = body.repos[index];
-      if (!item || typeof item !== 'object') {
-        res.status(400).json({ error: 'Invalid repository entry.' });
-        return;
-      }
-      const parsed = parseGithubRepoInput({
-        repoOrUrl: typeof item.url === 'string' && item.url ? item.url : String(item.label || ''),
-        description: typeof item.description === 'string' ? item.description : '',
-      });
-      if (!parsed.valid || !parsed.repo) {
-        if (
-          typeof item.label === 'string' &&
-          item.label.trim() &&
-          typeof item.url === 'string' &&
-          isSafeHttpUrl(item.url)
-        ) {
-          validatedRepos.push({
-            id:
-              typeof item.id === 'string' && item.id.trim()
-                ? item.id.trim().slice(0, 80)
-                : `repo-${index + 1}`,
-            label: item.label.trim().slice(0, 120),
-            url: item.url.trim(),
-            description:
-              typeof item.description === 'string' && item.description.trim()
-                ? item.description.trim().slice(0, 280)
-                : 'Selected GitHub repository',
-          });
-          continue;
-        }
-        res.status(400).json({ error: parsed.error || 'Invalid repository URL.' });
-        return;
-      }
-
-      validatedRepos.push({
-        id:
-          typeof item.id === 'string' && item.id.trim()
-            ? item.id.trim().slice(0, 80)
-            : `repo-${crypto.randomUUID().slice(0, 8)}`,
-        label: parsed.repo.label,
-        url: parsed.repo.url,
-        description: parsed.repo.description,
-      });
-    }
-
-    const updated: CvProfileState = {
-      fullName: fullName.slice(0, 120),
-      headline: headline.slice(0, 160),
-      location: (location || PORTFOLIO_PROFILE.location).slice(0, 120),
-      availability: (availability || PORTFOLIO_PROFILE.availability).slice(0, 120),
-      introBio: introBio.slice(0, 1200),
-      linkedinUrl: linkedinCheck.url,
-      repos: validatedRepos,
-    };
-
-    try {
-      const saved = await savePortfolioProfileRecord(req.user!.uid, updated);
-      res.json({ profile: saved });
-    } catch {
-      res.status(500).json({ error: 'Unable to save profile updates.' });
-    }
-  });
-
-  app.post('/api/cv', requireAuth, requireOwner, async (req: AuthRequest, res: Response) => {
-    const body = req.body as {
-      fileName?: unknown;
-      contentType?: unknown;
-      size?: unknown;
-      dataBase64?: unknown;
-    };
-
-    const fileName = sanitizeFilename(typeof body?.fileName === 'string' ? body.fileName : '');
-    const contentType =
-      typeof body?.contentType === 'string' ? body.contentType : 'application/pdf';
-    const declaredSize = typeof body?.size === 'number' ? body.size : 0;
-
-    const metaCheck = validatePdfFileMeta({
-      name: fileName,
-      type: contentType,
-      size: declaredSize,
-    });
-    if (!metaCheck.valid) {
-      res.status(400).json({ error: metaCheck.error || 'Invalid PDF file metadata.' });
-      return;
-    }
-
-    if (typeof body?.dataBase64 !== 'string' || !body.dataBase64.trim()) {
-      res.status(400).json({ error: 'PDF content is required.' });
-      return;
-    }
-
-    const cleanedBase64 = body.dataBase64.replace(/^data:application\/pdf;base64,/i, '').trim();
-    const buffer = Buffer.from(cleanedBase64, 'base64');
-
-    if (buffer.length <= 0 || buffer.length > MAX_CV_PDF_BYTES) {
-      res.status(400).json({ error: 'PDF size exceeds the 3.50 MB upload limit.' });
-      return;
-    }
-
-    if (!isPdfMagicHeader(new Uint8Array(buffer.subarray(0, 8)))) {
-      res.status(400).json({
-        error: 'Uploaded file is not a valid PDF document (missing %PDF- signature).',
-      });
-      return;
-    }
-
-    try {
-      const pdfMeta = await saveActiveCvDocument({
-        ownerUid: req.user!.uid,
-        fileName,
-        sizeBytes: buffer.length,
-        contentBase64: cleanedBase64,
-      });
-      res.status(201).json({ pdfMeta });
-    } catch {
-      res.status(500).json({ error: 'Unable to save CV PDF document.' });
-    }
-  });
-
-  app.delete('/api/cv', requireAuth, requireOwner, async (_req: AuthRequest, res: Response) => {
-    try {
-      await deleteActiveCvDocument();
-      res.json({ ok: true });
-    } catch {
-      res.status(500).json({ error: 'Unable to remove CV PDF document.' });
-    }
-  });
-
-  app.use('/api', (_req, res) => {
-    res.status(404).json({ error: 'API route not found.' });
-  });
-
-  const httpServer = http.createServer(app);
-
-  if (process.env.NODE_ENV !== 'production') {
-    const { createServer } = await import('vite');
-    const vite = await createServer({
-      server: {
-        middlewareMode: true,
-        hmr: process.env.DISABLE_HMR === 'true' ? false : { server: httpServer },
-      },
-      appType: 'spa',
-    });
-    app.use(vite.middlewares);
-  } else {
-    const distDir = path.resolve(process.cwd(), 'dist');
-    const indexHtml = path.resolve(distDir, 'index.html');
-    app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
-      res.sendFile(indexHtml);
-    });
-  }
-
-  const onListening = () => {
-    console.log(`Portfolio server running on http://localhost:${PORT}`);
+export interface ObservabilitySnapshot {
+  source: 'prometheus' | 'runtime';
+  prometheusConfigured: boolean;
+  prometheusReachable: boolean;
+  grafanaUrl: string | null;
+  scrapeEndpoint: string;
+  collectedAt: string;
+  current: {
+    cpuPercent: number;
+    loadAvg1m: number;
+    memoryUsedMb: number;
+    memoryTotalMb: number;
+    memoryPercent: number;
+    heapUsedMb: number;
+    rssMb: number;
+    eventLoopLagMs: number;
+    httpRequestsTotal: number;
+    httpErrorsTotal: number;
+    cvViewsTotal: number;
+    avgLatencyMs: number;
+    p95LatencyMs: number;
+    uptimeSeconds: number;
   };
+  visitors: VisitorStatsSummary;
+  runtimeInfo: {
+    nodeVersion: string;
+    platform: string;
+    arch: string;
+  };
+  latencyDistribution: LatencyBucketCount[];
+  series: ObservabilitySeriesPoint[];
+  targets: PrometheusTargetSummary[];
+  routeBreakdown: RouteCounter[];
+}
 
-  if (HOST) {
-    httpServer.listen(PORT, HOST, onListening);
+const LATENCY_BUCKETS_MS = [5, 10, 25, 50, 100, 250, 500, 1000];
+const BOT_UA_PATTERN =
+  /prometheus|kube-probe|googlehc|uptimerobot|pingdom|googlebot|bingbot|yandexbot|baiduspider|duckduckbot|slurp|ahrefsbot|semrushbot|mj12bot|dotbot/i;
+
+const eventLoopMonitor = monitorEventLoopDelay({ resolution: 20 });
+eventLoopMonitor.enable();
+
+const recentLatenciesMs: number[] = [];
+const routeCounters = new Map<string, RouteCounter>();
+let totalHttpRequests = 0;
+let totalHttpErrors = 0;
+let totalCvViews = 0;
+let cachedVisitorsToday = 0;
+let cachedVisitors7d = 0;
+let sumLatencyMs = 0;
+let lastCpuUsage = process.cpuUsage();
+let lastCpuTimestampNs = process.hrtime.bigint();
+let cachedCpuPercent = 0;
+
+export function getUtcDayKey(date = new Date()): string {
+  return date.toISOString().slice(0, 10);
+}
+
+export function isLikelyHumanUserAgent(userAgent: string): boolean {
+  const normalized = userAgent.trim();
+  if (!normalized) return false;
+  return !BOT_UA_PATTERN.test(normalized);
+}
+
+export function computeDailyVisitorHash(input: {
+  dayKey: string;
+  ip: string;
+  userAgent: string;
+  salt: string;
+}): string {
+  return crypto
+    .createHmac('sha256', input.salt)
+    .update(`${input.dayKey}|${input.ip}|${input.userAgent}`)
+    .digest('hex')
+    .slice(0, 24);
+}
+
+export function recordCvPdfView(): void {
+  totalCvViews += 1;
+}
+
+export function updateVisitorMetricCache(stats: Pick<VisitorStatsSummary, 'todayUnique' | 'last7dUnique'>): void {
+  cachedVisitorsToday = Math.max(0, stats.todayUnique);
+  cachedVisitors7d = Math.max(0, stats.last7dUnique);
+}
+
+export function recordHttpMetric(input: {
+  method: string;
+  route: string;
+  statusCode: number;
+  durationMs: number;
+}): void {
+  const safeDuration = Number.isFinite(input.durationMs) && input.durationMs >= 0 ? input.durationMs : 0;
+  totalHttpRequests += 1;
+  if (input.statusCode >= 500) {
+    totalHttpErrors += 1;
+  }
+  sumLatencyMs += safeDuration;
+
+  recentLatenciesMs.push(safeDuration);
+  if (recentLatenciesMs.length > 250) {
+    recentLatenciesMs.shift();
+  }
+
+  const statusGroup = `${Math.floor(input.statusCode / 100)}xx`;
+  const key = `${input.method}:${input.route}:${statusGroup}`;
+  const existing = routeCounters.get(key);
+  if (existing) {
+    existing.count += 1;
   } else {
-    httpServer.listen(PORT, onListening);
+    routeCounters.set(key, {
+      method: input.method,
+      route: input.route,
+      statusGroup,
+      count: 1,
+    });
   }
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start server:', err);
-  process.exit(1);
-});
+function sampleCpuPercent(): number {
+  const nowNs = process.hrtime.bigint();
+  const elapsedUs = Number(nowNs - lastCpuTimestampNs) / 1000;
+  if (elapsedUs > 250_000) {
+    const delta = process.cpuUsage(lastCpuUsage);
+    const cpuCount = Math.max(os.cpus().length, 1);
+    const rawPct = ((delta.user + delta.system) / elapsedUs / cpuCount) * 100;
+    cachedCpuPercent = Math.min(100, Math.max(0, Math.round(rawPct * 10) / 10));
+    lastCpuUsage = process.cpuUsage();
+    lastCpuTimestampNs = nowNs;
+  }
+  return cachedCpuPercent;
+}
+
+export function getRuntimeSummary() {
+  const mem = process.memoryUsage();
+  const totalMb = Math.max(1, Math.round(os.totalmem() / (1024 * 1024)));
+  const freeMb = Math.round(os.freemem() / (1024 * 1024));
+  const usedMb = Math.max(1, totalMb - freeMb);
+  const memoryPercent = Math.min(100, Math.round((usedMb / totalMb) * 1000) / 10);
+  const heapUsedMb = Math.round((mem.heapUsed / (1024 * 1024)) * 10) / 10;
+  const rssMb = Math.round((mem.rss / (1024 * 1024)) * 10) / 10;
+  const rawLagNs = eventLoopMonitor.percentile(95);
+  const eventLoopLagMs = Number.isFinite(rawLagNs)
+    ? Math.max(0, Math.round((rawLagNs / 1e6) * 10) / 10)
+    : 0;
+  const cpuPercent = sampleCpuPercent();
+  const loadAvg1m = Math.round((os.loadavg()[0] ?? 0) * 100) / 100;
+  const uptimeSeconds = Math.round(process.uptime());
+
+  const avgLatencyMs =
+    totalHttpRequests > 0 ? Math.round((sumLatencyMs / totalHttpRequests) * 10) / 10 : 0;
+
+  let p95LatencyMs = 0;
+  if (recentLatenciesMs.length > 0) {
+    const sorted = [...recentLatenciesMs].sort((a, b) => a - b);
+    const idx = Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95));
+    p95LatencyMs = Math.round(sorted[idx] * 10) / 10;
+  }
+
+  return {
+    cpuPercent,
+    loadAvg1m,
+    memoryUsedMb: usedMb,
+    memoryTotalMb: totalMb,
+    memoryPercent,
+    heapUsedMb,
+    rssMb,
+    eventLoopLagMs,
+    rssBytes: mem.rss,
+    heapUsedBytes: mem.heapUsed,
+    httpRequestsTotal: totalHttpRequests,
+    httpErrorsTotal: totalHttpErrors,
+    cvViewsTotal: totalCvViews,
+    avgLatencyMs,
+    p95LatencyMs,
+    uptimeSeconds,
+  };
+}
+
+function buildLatencyDistribution(): LatencyBucketCount[] {
+  const buckets = [
+    { label: '<= 10 ms', max: 10, min: 0 },
+    { label: '11-25 ms', max: 25, min: 10 },
+    { label: '26-50 ms', max: 50, min: 25 },
+    { label: '51-100 ms', max: 100, min: 50 },
+    { label: '101-250 ms', max: 250, min: 100 },
+    { label: '> 250 ms', max: Number.POSITIVE_INFINITY, min: 250 },
+  ];
+
+  return buckets.map((bucket) => ({
+    label: bucket.label,
+    count: recentLatenciesMs.filter((val) =>
+      bucket.min === 0 ? val <= bucket.max : val > bucket.min && val <= bucket.max
+    ).length,
+  }));
+}
+
+export function formatPrometheusMetrics(): string {
+  const runtime = getRuntimeSummary();
+  const lines: string[] = [
+    '# HELP portfolio_process_uptime_seconds Process uptime in seconds.',
+    '# TYPE portfolio_process_uptime_seconds gauge',
+    `portfolio_process_uptime_seconds ${runtime.uptimeSeconds}`,
+    '',
+    '# HELP portfolio_process_resident_memory_bytes Resident memory size in bytes.',
+    '# TYPE portfolio_process_resident_memory_bytes gauge',
+    `portfolio_process_resident_memory_bytes ${runtime.rssBytes}`,
+    '',
+    '# HELP portfolio_process_heap_used_bytes Node.js heap used in bytes.',
+    '# TYPE portfolio_process_heap_used_bytes gauge',
+    `portfolio_process_heap_used_bytes ${runtime.heapUsedBytes}`,
+    '',
+    '# HELP portfolio_nodejs_eventloop_lag_p95_ms Node.js event loop p95 lag in milliseconds.',
+    '# TYPE portfolio_nodejs_eventloop_lag_p95_ms gauge',
+    `portfolio_nodejs_eventloop_lag_p95_ms ${runtime.eventLoopLagMs}`,
+    '',
+    '# HELP portfolio_host_cpu_percent Host CPU utilization percentage.',
+    '# TYPE portfolio_host_cpu_percent gauge',
+    `portfolio_host_cpu_percent ${runtime.cpuPercent}`,
+    '',
+    '# HELP portfolio_host_load_1m 1-minute system load average.',
+    '# TYPE portfolio_host_load_1m gauge',
+    `portfolio_host_load_1m ${runtime.loadAvg1m}`,
+    '',
+    '# HELP portfolio_host_memory_used_bytes Host memory used in bytes.',
+    '# TYPE portfolio_host_memory_used_bytes gauge',
+    `portfolio_host_memory_used_bytes ${runtime.memoryUsedMb * 1024 * 1024}`,
+    '',
+    '# HELP portfolio_host_memory_total_bytes Total host memory in bytes.',
+    '# TYPE portfolio_host_memory_total_bytes gauge',
+    `portfolio_host_memory_total_bytes ${runtime.memoryTotalMb * 1024 * 1024}`,
+    '',
+    '# HELP portfolio_unique_visitors_today Unique daily visitors recorded today (UTC, salted hash).',
+    '# TYPE portfolio_unique_visitors_today gauge',
+    `portfolio_unique_visitors_today ${cachedVisitorsToday}`,
+    '',
+    '# HELP portfolio_unique_visitors_7d Unique daily visitor sessions summed over the last 7 UTC days.',
+    '# TYPE portfolio_unique_visitors_7d gauge',
+    `portfolio_unique_visitors_7d ${cachedVisitors7d}`,
+    '',
+    '# HELP portfolio_cv_pdf_views_total Total CV PDF opens and downloads served.',
+    '# TYPE portfolio_cv_pdf_views_total counter',
+    `portfolio_cv_pdf_views_total ${runtime.cvViewsTotal}`,
+    '',
+    '# HELP portfolio_http_requests_total Total HTTP requests handled by route and status group.',
+    '# TYPE portfolio_http_requests_total counter',
+  ];
+
+  for (const counter of routeCounters.values()) {
+    lines.push(
+      `portfolio_http_requests_total{method="${counter.method}",route="${counter.route}",status="${counter.statusGroup}"} ${counter.count}`
+    );
+  }
+  if (routeCounters.size === 0) {
+    lines.push('portfolio_http_requests_total{method="GET",route="/api/health",status="2xx"} 0');
+  }
+
+  lines.push('');
+  lines.push('# HELP portfolio_http_request_duration_ms HTTP request latency histogram in milliseconds.');
+  lines.push('# TYPE portfolio_http_request_duration_ms histogram');
+
+  for (const bucket of LATENCY_BUCKETS_MS) {
+    const count = recentLatenciesMs.filter((val) => val <= bucket).length;
+    lines.push(`portfolio_http_request_duration_ms_bucket{le="${bucket}"} ${count}`);
+  }
+  lines.push(`portfolio_http_request_duration_ms_bucket{le="+Inf"} ${recentLatenciesMs.length}`);
+  lines.push(`portfolio_http_request_duration_ms_sum ${Math.round(sumLatencyMs * 100) / 100}`);
+  lines.push(`portfolio_http_request_duration_ms_count ${totalHttpRequests}`);
+  lines.push('');
+
+  return lines.join('\n');
+}
+
+async function queryPrometheusInstant(baseUrl: string, promql: string): Promise<number | null> {
+  try {
+    const url = new URL('/api/v1/query', baseUrl);
+    url.searchParams.set('query', promql);
+    const res = await fetch(url, { signal: AbortSignal.timeout(2000) });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      status?: string;
+      data?: { result?: Array<{ value?: [number, string] }> };
+    };
+    const rawVal = json?.data?.result?.[0]?.value?.[1];
+    if (typeof rawVal !== 'string') return null;
+    const num = Number(rawVal);
+    return Number.isFinite(num) ? Math.round(num * 100) / 100 : null;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchPrometheusTargets(baseUrl: string): Promise<PrometheusTargetSummary[] | null> {
+  try {
+    const url = new URL('/api/v1/targets', baseUrl);
+    url.searchParams.set('state', 'active');
+    const res = await fetch(url, { signal: AbortSignal.timeout(2000) });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      status?: string;
+      data?: {
+        activeTargets?: Array<{
+          labels?: { job?: string; instance?: string };
+          scrapeUrl?: string;
+          health?: string;
+          scrapeInterval?: string;
+          lastError?: string;
+        }>;
+      };
+    };
+    const targets = json?.data?.activeTargets;
+    if (!Array.isArray(targets)) return null;
+    return targets.slice(0, 10).map((t) => ({
+      job: t.labels?.job || 'unknown',
+      instance: t.labels?.instance || 'unknown',
+      endpoint: t.scrapeUrl || '/metrics',
+      health: t.health === 'up' ? 'up' : 'down',
+      scrapeInterval: t.scrapeInterval || '15s',
+      lastError: t.lastError || null,
+    }));
+  } catch {
+    return null;
+  }
+}
+
+export async function buildObservabilitySnapshot(
+  persistedHistory: PersistedMetricSnapshot[],
+  visitorStats?: VisitorStatsSummary
+): Promise<ObservabilitySnapshot> {
+  const runtime = getRuntimeSummary();
+  const promUrlRaw = process.env.PROMETHEUS_URL?.trim() || '';
+  const promUrl = promUrlRaw && isSafeHttpUrl(promUrlRaw) ? promUrlRaw : '';
+  const grafanaRaw = process.env.GRAFANA_URL?.trim() || '';
+  const grafanaUrl = grafanaRaw && isSafeHttpUrl(grafanaRaw) ? grafanaRaw : null;
+
+  let prometheusReachable = false;
+  let remoteTargets: PrometheusTargetSummary[] | null = null;
+  let remoteCpu: number | null = null;
+  let remoteMemBytes: number | null = null;
+
+  if (promUrl) {
+    const [targets, cpu, mem] = await Promise.all([
+      fetchPrometheusTargets(promUrl),
+      queryPrometheusInstant(promUrl, 'portfolio_host_cpu_percent'),
+      queryPrometheusInstant(promUrl, 'portfolio_host_memory_used_bytes'),
+    ]);
+    if (targets !== null || cpu !== null) {
+      prometheusReachable = true;
+      remoteTargets = targets;
+      remoteCpu = cpu;
+      remoteMemBytes = mem;
+    }
+  }
+
+  const series: ObservabilitySeriesPoint[] = persistedHistory.map((row) => ({
+    timestamp: row.recordedAt,
+    cpuPercent: row.cpuPercent,
+    memoryPercent:
+      row.memoryTotalMb > 0
+        ? Math.min(100, Math.round((row.memoryUsedMb / row.memoryTotalMb) * 1000) / 10)
+        : 0,
+    memoryUsedMb: row.memoryUsedMb,
+    requestsTotal: row.httpRequestsTotal,
+    avgLatencyMs: row.avgLatencyMs,
+  }));
+
+  series.push({
+    timestamp: new Date().toISOString(),
+    cpuPercent: remoteCpu ?? runtime.cpuPercent,
+    memoryPercent: runtime.memoryPercent,
+    memoryUsedMb:
+      remoteMemBytes !== null
+        ? Math.round(remoteMemBytes / (1024 * 1024))
+        : runtime.memoryUsedMb,
+    requestsTotal: runtime.httpRequestsTotal,
+    avgLatencyMs: Math.round(runtime.avgLatencyMs),
+  });
+
+  const defaultTargets: PrometheusTargetSummary[] = [
+    {
+      job: 'portfolio-web',
+      instance: `${os.hostname()}:3000`,
+      endpoint: '/metrics',
+      health: 'up',
+      scrapeInterval: '15s',
+      lastError: null,
+    },
+    {
+      job: 'node-runtime',
+      instance: `${process.version} (${os.platform()})`,
+      endpoint: '/api/observability',
+      health: 'up',
+      scrapeInterval: '15s',
+      lastError: null,
+    },
+  ];
+
+  const routeBreakdown = Array.from(routeCounters.values())
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 8);
+
+  const fallbackVisitors: VisitorStatsSummary = visitorStats ?? {
+    todayUnique: cachedVisitorsToday,
+    last7dUnique: cachedVisitors7d,
+    dailySeries: [{ day: getUtcDayKey(), uniqueCount: cachedVisitorsToday }],
+  };
+  updateVisitorMetricCache(fallbackVisitors);
+
+  return {
+    source: prometheusReachable ? 'prometheus' : 'runtime',
+    prometheusConfigured: Boolean(promUrl),
+    prometheusReachable,
+    grafanaUrl,
+    scrapeEndpoint: '/metrics',
+    collectedAt: new Date().toISOString(),
+    current: {
+      cpuPercent: remoteCpu ?? runtime.cpuPercent,
+      loadAvg1m: runtime.loadAvg1m,
+      memoryUsedMb:
+        remoteMemBytes !== null
+          ? Math.round(remoteMemBytes / (1024 * 1024))
+          : runtime.memoryUsedMb,
+      memoryTotalMb: runtime.memoryTotalMb,
+      memoryPercent: runtime.memoryPercent,
+      heapUsedMb: runtime.heapUsedMb,
+      rssMb: runtime.rssMb,
+      eventLoopLagMs: runtime.eventLoopLagMs,
+      httpRequestsTotal: runtime.httpRequestsTotal,
+      httpErrorsTotal: runtime.httpErrorsTotal,
+      cvViewsTotal: runtime.cvViewsTotal,
+      avgLatencyMs: runtime.avgLatencyMs,
+      p95LatencyMs: runtime.p95LatencyMs,
+      uptimeSeconds: runtime.uptimeSeconds,
+    },
+    visitors: fallbackVisitors,
+    runtimeInfo: {
+      nodeVersion: process.version,
+      platform: os.platform(),
+      arch: os.arch(),
+    },
+    latencyDistribution: buildLatencyDistribution(),
+    series: series.slice(-24),
+    targets: remoteTargets && remoteTargets.length > 0 ? remoteTargets : defaultTargets,
+    routeBreakdown,
+  };
+}

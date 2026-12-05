@@ -2,13 +2,17 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
   AlertCircle,
+  BarChart3,
   CheckCircle2,
   Clock,
   Cpu,
   ExternalLink,
+  FileText,
+  Gauge,
   HardDrive,
   RefreshCw,
   Terminal,
+  Users,
 } from 'lucide-react';
 import { CodeBlock } from './CodeBlock';
 
@@ -26,6 +30,16 @@ interface RouteCounter {
   method: string;
   statusGroup: string;
   count: number;
+}
+
+interface LatencyBucketCount {
+  label: string;
+  count: number;
+}
+
+interface DailyVisitorPoint {
+  day: string;
+  uniqueCount: number;
 }
 
 interface ObservabilitySeriesPoint {
@@ -51,12 +65,26 @@ interface ObservabilitySnapshot {
     memoryTotalMb: number;
     memoryPercent: number;
     heapUsedMb: number;
+    rssMb: number;
+    eventLoopLagMs: number;
     httpRequestsTotal: number;
     httpErrorsTotal: number;
+    cvViewsTotal: number;
     avgLatencyMs: number;
     p95LatencyMs: number;
     uptimeSeconds: number;
   };
+  visitors: {
+    todayUnique: number;
+    last7dUnique: number;
+    dailySeries: DailyVisitorPoint[];
+  };
+  runtimeInfo: {
+    nodeVersion: string;
+    platform: string;
+    arch: string;
+  };
+  latencyDistribution: LatencyBucketCount[];
   series: ObservabilitySeriesPoint[];
   targets: PrometheusTargetSummary[];
   routeBreakdown: RouteCounter[];
@@ -179,6 +207,14 @@ export function ObservabilityPage() {
   const latencyValues = series.map((p) => p.avgLatencyMs);
   const maxLatencyScale = Math.max(25, ...latencyValues, 10);
 
+  const visitorSeries = snapshot?.visitors?.dailySeries ?? [];
+  const maxVisitorCount = Math.max(1, ...visitorSeries.map((d) => d.uniqueCount));
+  const latencyBuckets = snapshot?.latencyDistribution ?? [];
+  const totalBucketSamples = Math.max(
+    1,
+    latencyBuckets.reduce((acc, b) => acc + b.count, 0)
+  );
+
   const firstTimeLabel = series[0] ? formatClock(series[0].timestamp) : '--:--';
   const lastTimeLabel = series[series.length - 1]
     ? formatClock(series[series.length - 1].timestamp)
@@ -215,6 +251,11 @@ export function ObservabilityPage() {
                   <span aria-hidden="true">·</span>
                   <span className="font-mono tabular-nums">
                     Uptime {formatUptime(snapshot.current.uptimeSeconds)}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono">
+                    {snapshot.runtimeInfo.nodeVersion} ({snapshot.runtimeInfo.platform}/
+                    {snapshot.runtimeInfo.arch})
                   </span>
                 </>
               )}
@@ -331,6 +372,50 @@ export function ObservabilityPage() {
             </p>
             <p className="font-mono text-xs text-zinc-500 dark:text-zinc-400 tabular-nums">
               Avg latency: {snapshot ? `${snapshot.current.avgLatencyMs.toFixed(1)} ms` : '--'}
+            </p>
+          </div>
+        </div>
+
+        {/* 3 Audience & Node Runtime KPI Cards */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
+          <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-5 space-y-2">
+            <div className="flex items-center justify-between text-xs font-medium text-zinc-500 dark:text-zinc-400">
+              <span>Unique Visitors (Today)</span>
+              <Users className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+            </div>
+            <p className="font-mono text-2xl font-bold tracking-tight text-zinc-950 dark:text-zinc-50 tabular-nums">
+              {loading && !snapshot ? '--' : snapshot?.visitors.todayUnique.toLocaleString()}
+            </p>
+            <p className="font-mono text-xs text-zinc-500 dark:text-zinc-400 tabular-nums">
+              7d total: {snapshot ? snapshot.visitors.last7dUnique.toLocaleString() : '--'} · Salted daily hash
+            </p>
+          </div>
+
+          <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-5 space-y-2">
+            <div className="flex items-center justify-between text-xs font-medium text-zinc-500 dark:text-zinc-400">
+              <span>CV PDF Opens</span>
+              <FileText className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+            </div>
+            <p className="font-mono text-2xl font-bold tracking-tight text-zinc-950 dark:text-zinc-50 tabular-nums">
+              {loading && !snapshot ? '--' : snapshot?.current.cvViewsTotal.toLocaleString()}
+            </p>
+            <p className="font-mono text-xs text-zinc-500 dark:text-zinc-400">
+              Live /api/cv.pdf views &amp; downloads
+            </p>
+          </div>
+
+          <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-5 space-y-2">
+            <div className="flex items-center justify-between text-xs font-medium text-zinc-500 dark:text-zinc-400">
+              <span>Event Loop Lag (P95)</span>
+              <Gauge className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+            </div>
+            <p className="font-mono text-2xl font-bold tracking-tight text-zinc-950 dark:text-zinc-50 tabular-nums">
+              {loading && !snapshot ? '--' : `${snapshot?.current.eventLoopLagMs.toFixed(1)} ms`}
+            </p>
+            <p className="font-mono text-xs text-zinc-500 dark:text-zinc-400 tabular-nums">
+              {snapshot
+                ? `RSS ${snapshot.current.rssMb} MB · Heap ${snapshot.current.heapUsedMb} MB`
+                : '--'}
             </p>
           </div>
         </div>
@@ -489,6 +574,147 @@ export function ObservabilityPage() {
                 <span>{firstTimeLabel}</span>
                 <span>{lastTimeLabel}</span>
               </div>
+            </div>
+          </div>
+        </div>
+
+        {/* 7-Day Unique Visitors & Latency Histogram Distribution */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-6 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-zinc-950 dark:text-zinc-100">
+                  Daily Unique Visitors (Last 7 Days)
+                </h2>
+                <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                  Deduplicated per UTC day via salted hash · Zero tracking cookies
+                </p>
+              </div>
+              <span className="font-mono text-xs font-medium text-blue-600 dark:text-blue-400 tabular-nums">
+                7d: {snapshot ? snapshot.visitors.last7dUnique.toLocaleString() : '--'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-7 gap-2.5 items-end pt-2">
+              {visitorSeries.length === 0 ? (
+                <div className="col-span-7 flex items-center justify-center h-36 text-xs text-zinc-500 dark:text-zinc-400">
+                  Collecting visitor telemetry...
+                </div>
+              ) : (
+                visitorSeries.map((entry) => {
+                  const barHeight =
+                    entry.uniqueCount > 0
+                      ? Math.max(14, Math.round((entry.uniqueCount / maxVisitorCount) * 88))
+                      : 4;
+                  const barY = 92 - barHeight;
+                  return (
+                    <div key={entry.day} className="flex flex-col items-center gap-1.5">
+                      <span className="font-mono text-[11px] font-semibold text-zinc-700 dark:text-zinc-300 tabular-nums">
+                        {entry.uniqueCount}
+                      </span>
+                      <svg
+                        viewBox="0 0 36 96"
+                        className="w-9 h-24"
+                        role="img"
+                        aria-label={`${entry.day}: ${entry.uniqueCount} unique visitors`}
+                      >
+                        <rect
+                          x="0"
+                          y="0"
+                          width="36"
+                          height="92"
+                          rx="6"
+                          className="fill-zinc-100 dark:fill-zinc-800/70"
+                        />
+                        <rect
+                          x="0"
+                          y={barY}
+                          width="36"
+                          height={barHeight}
+                          rx="6"
+                          className={
+                            entry.uniqueCount > 0
+                              ? 'fill-blue-600 dark:fill-blue-500'
+                              : 'fill-zinc-300 dark:fill-zinc-700'
+                          }
+                        />
+                      </svg>
+                      <span className="font-mono text-[10px] text-zinc-500 dark:text-zinc-400 tabular-nums">
+                        {entry.day.slice(5)}
+                      </span>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+
+          <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <BarChart3 className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                <div>
+                  <h2 className="text-sm font-semibold text-zinc-950 dark:text-zinc-100">
+                    HTTP Latency Distribution
+                  </h2>
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                    Recent request duration buckets (last {Math.min(250, snapshot?.current.httpRequestsTotal ?? 0)} samples)
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-2.5 pt-1">
+              {latencyBuckets.length === 0 ? (
+                <p className="text-xs text-zinc-500 dark:text-zinc-400 py-8 text-center">
+                  Collecting request latency histogram...
+                </p>
+              ) : (
+                latencyBuckets.map((bucket) => {
+                  const fillWidth =
+                    bucket.count > 0
+                      ? Math.max(8, Math.round((bucket.count / totalBucketSamples) * 200))
+                      : 0;
+                  return (
+                    <div key={bucket.label} className="grid grid-cols-12 items-center gap-3 text-xs">
+                      <span className="col-span-3 font-mono text-zinc-600 dark:text-zinc-300 tabular-nums">
+                        {bucket.label}
+                      </span>
+                      <div className="col-span-7">
+                        <svg
+                          viewBox="0 0 200 10"
+                          preserveAspectRatio="none"
+                          className="w-full h-2.5 rounded-full overflow-hidden"
+                          role="img"
+                          aria-label={`${bucket.label}: ${bucket.count} requests`}
+                        >
+                          <rect
+                            x="0"
+                            y="0"
+                            width="200"
+                            height="10"
+                            rx="5"
+                            className="fill-zinc-100 dark:fill-zinc-800"
+                          />
+                          {fillWidth > 0 && (
+                            <rect
+                              x="0"
+                              y="0"
+                              width={fillWidth}
+                              height="10"
+                              rx="5"
+                              className="fill-amber-500 dark:fill-amber-400"
+                            />
+                          )}
+                        </svg>
+                      </div>
+                      <span className="col-span-2 text-right font-mono text-zinc-700 dark:text-zinc-300 tabular-nums">
+                        {bucket.count}
+                      </span>
+                    </div>
+                  );
+                })
+              )}
             </div>
           </div>
         </div>

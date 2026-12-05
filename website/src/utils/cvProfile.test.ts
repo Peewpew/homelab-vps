@@ -15,7 +15,10 @@ import {
 import { TECH_STACK_MODULES, filterTechStackModules } from '../data/techStackContent.ts';
 import {
   buildObservabilitySnapshot,
+  computeDailyVisitorHash,
   formatPrometheusMetrics,
+  isLikelyHumanUserAgent,
+  recordCvPdfView,
   recordHttpMetric,
 } from './observability.ts';
 
@@ -69,34 +72,71 @@ test('filterTechStackModules returns 5 compact summaries covering all core categ
   assert.equal(filterTechStackModules('Python & SQL').length, 1);
 });
 
-test('observability records HTTP telemetry and formats Prometheus exposition', async () => {
+test('observability records HTTP telemetry, unique visitor hashes, and formats Prometheus exposition', async () => {
   recordHttpMetric({
     method: 'GET',
     route: '/api/profile',
     statusCode: 200,
     durationMs: 14.5,
   });
+  recordCvPdfView();
+
+  assert.equal(isLikelyHumanUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64)'), true);
+  assert.equal(isLikelyHumanUserAgent('Prometheus/2.55.0'), false);
+  assert.equal(isLikelyHumanUserAgent(''), false);
+
+  const hashA = computeDailyVisitorHash({
+    dayKey: '2026-12-04',
+    ip: '198.51.100.10',
+    userAgent: 'Mozilla/5.0',
+    salt: 'secret-salt',
+  });
+  const hashB = computeDailyVisitorHash({
+    dayKey: '2026-12-05',
+    ip: '198.51.100.10',
+    userAgent: 'Mozilla/5.0',
+    salt: 'secret-salt',
+  });
+  assert.equal(hashA.length, 24);
+  assert.notEqual(hashA, hashB);
 
   const metricsText = formatPrometheusMetrics();
   assert.match(metricsText, /# TYPE portfolio_http_requests_total counter/);
   assert.match(metricsText, /portfolio_http_requests_total\{method="GET",route="\/api\/profile",status="2xx"\}/);
   assert.match(metricsText, /# TYPE portfolio_http_request_duration_ms histogram/);
+  assert.match(metricsText, /portfolio_unique_visitors_today /);
+  assert.match(metricsText, /portfolio_cv_pdf_views_total /);
+  assert.match(metricsText, /portfolio_nodejs_eventloop_lag_p95_ms /);
 
-  const snapshot = await buildObservabilitySnapshot([
+  const snapshot = await buildObservabilitySnapshot(
+    [
+      {
+        cpuPercent: 12,
+        memoryUsedMb: 512,
+        memoryTotalMb: 2048,
+        httpRequestsTotal: 1,
+        httpErrorsTotal: 0,
+        avgLatencyMs: 14,
+        uptimeSeconds: 120,
+        recordedAt: new Date().toISOString(),
+      },
+    ],
     {
-      cpuPercent: 12,
-      memoryUsedMb: 512,
-      memoryTotalMb: 2048,
-      httpRequestsTotal: 1,
-      httpErrorsTotal: 0,
-      avgLatencyMs: 14,
-      uptimeSeconds: 120,
-      recordedAt: new Date().toISOString(),
-    },
-  ]);
+      todayUnique: 3,
+      last7dUnique: 9,
+      dailySeries: [
+        { day: '2026-12-03', uniqueCount: 6 },
+        { day: '2026-12-04', uniqueCount: 3 },
+      ],
+    }
+  );
 
   assert.equal(snapshot.scrapeEndpoint, '/metrics');
   assert.equal(snapshot.series.length, 2);
   assert.ok(snapshot.targets.length >= 2);
   assert.ok(snapshot.current.httpRequestsTotal >= 1);
+  assert.equal(snapshot.visitors.todayUnique, 3);
+  assert.equal(snapshot.visitors.last7dUnique, 9);
+  assert.ok(snapshot.latencyDistribution.length === 6);
+  assert.ok(snapshot.current.cvViewsTotal >= 1);
 });
