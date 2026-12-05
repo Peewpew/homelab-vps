@@ -13,6 +13,54 @@ import type {
 
 const PROFILE_SLUG = 'main';
 const CV_SLUG = 'active';
+const MAX_TRANSIENT_ATTEMPTS = 3;
+const BASE_RETRY_DELAY_MS = 500;
+const TRANSIENT_PG_CODES = new Set(['57P01', '57P02', '57P03', '08000', '08003', '08006']);
+
+function isTransientConnectionError(error: unknown): boolean {
+  let current: unknown = error;
+  for (let depth = 0; depth < 4 && current; depth += 1) {
+    if (typeof current === 'object') {
+      const record = current as { code?: unknown; message?: unknown; cause?: unknown };
+      if (typeof record.code === 'string' && TRANSIENT_PG_CODES.has(record.code)) {
+        return true;
+      }
+      if (typeof record.message === 'string') {
+        const msg = record.message.toLowerCase();
+        if (
+          msg.includes('connection terminated unexpectedly') ||
+          msg.includes('econnreset') ||
+          msg.includes('epipe') ||
+          msg.includes('client has encountered a connection error')
+        ) {
+          return true;
+        }
+      }
+      current = record.cause;
+    } else {
+      break;
+    }
+  }
+  return false;
+}
+
+async function withTransientDbRetry<T>(operation: () => Promise<T>): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= MAX_TRANSIENT_ATTEMPTS; attempt += 1) {
+    try {
+      return await operation();
+    } catch (error) {
+      lastError = error;
+      if (attempt >= MAX_TRANSIENT_ATTEMPTS || !isTransientConnectionError(error)) {
+        throw error;
+      }
+      const backoffMs = BASE_RETRY_DELAY_MS * 2 ** (attempt - 1);
+      const jitterMs = Math.floor(Math.random() * 200);
+      await new Promise((resolve) => setTimeout(resolve, backoffMs + jitterMs));
+    }
+  }
+  throw lastError;
+}
 
 export interface StoredPdfDocument {
   meta: UploadedPdfMeta;
@@ -70,11 +118,13 @@ export async function getPortfolioProfileRecord(): Promise<{
   ownerUid: string | null;
 }> {
   try {
-    const rows = await db
-      .select()
-      .from(portfolioProfiles)
-      .where(eq(portfolioProfiles.slug, PROFILE_SLUG))
-      .limit(1);
+    const rows = await withTransientDbRetry(() =>
+      db
+        .select()
+        .from(portfolioProfiles)
+        .where(eq(portfolioProfiles.slug, PROFILE_SLUG))
+        .limit(1)
+    );
 
     const row = rows[0];
     if (!row) {
@@ -145,15 +195,17 @@ export async function savePortfolioProfileRecord(
 
 export async function getActiveCvMeta(): Promise<UploadedPdfMeta | null> {
   try {
-    const rows = await db
-      .select({
-        fileName: cvDocuments.fileName,
-        sizeBytes: cvDocuments.sizeBytes,
-        uploadedAt: cvDocuments.uploadedAt,
-      })
-      .from(cvDocuments)
-      .where(eq(cvDocuments.slug, CV_SLUG))
-      .limit(1);
+    const rows = await withTransientDbRetry(() =>
+      db
+        .select({
+          fileName: cvDocuments.fileName,
+          sizeBytes: cvDocuments.sizeBytes,
+          uploadedAt: cvDocuments.uploadedAt,
+        })
+        .from(cvDocuments)
+        .where(eq(cvDocuments.slug, CV_SLUG))
+        .limit(1)
+    );
 
     const row = rows[0];
     if (!row) return null;
@@ -170,11 +222,13 @@ export async function getActiveCvMeta(): Promise<UploadedPdfMeta | null> {
 
 export async function getActiveCvDocument(): Promise<StoredPdfDocument | null> {
   try {
-    const rows = await db
-      .select()
-      .from(cvDocuments)
-      .where(eq(cvDocuments.slug, CV_SLUG))
-      .limit(1);
+    const rows = await withTransientDbRetry(() =>
+      db
+        .select()
+        .from(cvDocuments)
+        .where(eq(cvDocuments.slug, CV_SLUG))
+        .limit(1)
+    );
 
     const row = rows[0];
     if (!row) return null;
@@ -271,11 +325,13 @@ export async function getRecentMetricSnapshots(
   limitCount = 24
 ): Promise<PersistedMetricSnapshot[]> {
   try {
-    const rows = await db
-      .select()
-      .from(metricSnapshots)
-      .orderBy(desc(metricSnapshots.recordedAt))
-      .limit(limitCount);
+    const rows = await withTransientDbRetry(() =>
+      db
+        .select()
+        .from(metricSnapshots)
+        .orderBy(desc(metricSnapshots.recordedAt))
+        .limit(limitCount)
+    );
 
     return rows.reverse().map((row) => ({
       cpuPercent: row.cpuPercent,
